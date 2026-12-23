@@ -102,7 +102,7 @@ randomised triangle-wave clanks). No assets, no network calls, no runtime
 dependencies beyond three.js.
 
 Tokens (session `ses_d5ed91154ffe1m5fMnZ4Hd5w9q`, as of the final push):
-1,288,118 in / 50,109 out / 62,988 reasoning / 11,720,596 cache-read.
+3,653,610 in / 54,562 out / 65,645 reasoning / 11,720,596 cache-read.
 
 ## Sources
 
