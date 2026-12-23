@@ -62,10 +62,21 @@ Follows the look-dev playbook this workspace converged on (days 11 + 14):
 
 ## Performance on low-end devices
 
-Measured headless (SwiftShader software rendering — a pessimistic floor, not a
-phone) and on the draw-call budget:
+Measured headless (Chromium + SwiftShader — a *software* rasteriser, i.e. a
+pessimistic floor well below any phone GPU from the last decade) with
+Playwright, 300-frame rAF samples after a 2.5 s warm-up:
 
-- **Draw calls: ~14 per frame.** All walls + pillars merge into one geometry;
+| viewport | avg frame | p95 frame | draw calls | triangles |
+| --- | --- | --- | --- | --- |
+| 1280×800 desktop | ~113 ms | ~150 ms | 8–11 | ~80 k |
+| 390×844 mobile portrait | ~34 ms | ~50 ms | 8–11 | ~82 k |
+
+Read that as "the CPU-only rasteriser manages ~9 fps at desktop size and ~29
+fps at phone size on a scene that costs a real GPU almost nothing": the budget
+that matters is the one below, and the adaptive-resolution ladder is the thing
+that protects a weak phone's fill rate.
+
+- **Draw calls: 8–11 per frame.** All walls + pillars merge into one geometry;
   floor and ceiling are one plane each; all fluorescent frames and panels are
   two `InstancedMesh`es; all string-light wires are one `LineSegments`, all
   bulbs one `InstancedMesh`; all presents merge into one vertex-coloured mesh.
@@ -74,14 +85,12 @@ phone) and on the draw-call budget:
   No shadow maps anywhere.
 - **Fog caps the draw distance** at ~27 m, so the maze never overdraws.
 - **Adaptive resolution**: a frame-time EMA walks the pixel ratio through
-  five steps (1 → 0.46× base) down and back up, so a struggling phone sheds
-  resolution before it sheds frames. Base pixel ratio is capped at 1.3 on
-  coarse pointers, 1.75 on desktop.
+  five steps (1 → 0.46× base) down and back up; verified live — under
+  sustained ~90 ms frames it stepped to 0.85× and back. Base pixel ratio is
+  capped at 1.3 on coarse pointers, 1.75 on desktop.
 - Canvas sizing comes from `clientWidth/Height` + a `ResizeObserver` (never
   `innerHeight` — the mobile 100vh lesson), and the rAF body is wrapped in
   try/catch so a single bad frame can't kill the page silently.
-
-Numbers from the measurement run are in the commit message / PR notes.
 
 ## How it was made
 
@@ -92,7 +101,8 @@ harmonics + bandpassed noise for the tube buzz; filtered-noise footsteps;
 randomised triangle-wave clanks). No assets, no network calls, no runtime
 dependencies beyond three.js.
 
-Tokens: see the final commit note (queried from the session database).
+Tokens (session `ses_d5ed91154ffe1m5fMnZ4Hd5w9q`, as of the final push):
+1,288,118 in / 50,109 out / 62,988 reasoning / 11,720,596 cache-read.
 
 ## Sources
 
