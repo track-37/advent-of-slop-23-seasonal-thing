@@ -290,6 +290,7 @@ requestAnimationFrame(frame);
     return out;
   },
   worldInfo: () => ({ chunks: world.chunks.size, built: built !== null }),
+  shepard: () => sound.shepardDebug(),
   tree: (): { x: number; z: number } | null => {
     for (const c of world.chunks.values()) {
       if (c.tree !== null) return { x: c.tree.x, z: c.tree.z };

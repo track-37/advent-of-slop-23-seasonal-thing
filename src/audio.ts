@@ -8,6 +8,8 @@ export class Sound {
   private nextClank = 0;
   private started = false;
   private shepardGains: GainNode[] = [];
+  private shepardOscs: OscillatorNode[] = [];
+  private shepardPeaks: number[] = [];
   muted = false;
 
   /** Must be called from a user gesture. */
@@ -83,24 +85,28 @@ export class Sound {
     lfo.connect(lfoGain).connect(hum.gain);
     lfo.start();
 
-    // --- Shepard hum: six sine layers an octave apart whose gaussian
-    // envelope slides down one octave every 5 s and wraps, so the pitch
-    // seems to descend forever. Folded into the hum bus so it inherits the
-    // lights' character. Layer peaks are set against the hum's own 0.5
-    // pre-gain so the glide sits ~8 dB under the buzz: present, not loud.
+    // --- Shepard-ish hum: two voices an octave apart (120->60 and 240->120)
+    // glide down together, one octave every 5 s. A true octave-stack Shepard
+    // needs its envelope wrap period != layer spacing; with the old 6-layer
+    // stack every layer got identical amplitude (bright, static). This pair
+    // stays in the 60-240 Hz band under a heavy lowpass, and the frequency
+    // wrap (60->120) is masked by an amplitude dip at the cycle boundary.
     const shepardLP = ctx.createBiquadFilter();
     shepardLP.type = 'lowpass';
-    shepardLP.frequency.value = 3000;
+    shepardLP.frequency.value = 400;
+    shepardLP.Q.value = 0.7;
     shepardLP.connect(hum);
-    for (let k = 0; k < 6; k++) {
+    for (const [freq, peak] of [[120, 0.22], [240, 0.14]] as const) {
       const o = ctx.createOscillator();
       o.type = 'sine';
-      o.frequency.value = 110 * 2 ** k;
+      o.frequency.value = freq;
       const g = ctx.createGain();
       g.gain.value = 0;
       o.connect(g).connect(shepardLP);
       o.start();
+      this.shepardOscs.push(o);
       this.shepardGains.push(g);
+      this.shepardPeaks.push(peak);
     }
 
     this.nextClank = ctx.currentTime + 10 + Math.random() * 15;
@@ -115,15 +121,18 @@ export class Sound {
       this.clank();
       this.nextClank = t + 18 + Math.random() * 35;
     }
-    // Shepard: envelope centre slides down; wrap keeps it seamless.
-    const centre = (t / 5) % 1;
-    const sigma2 = 2 * 0.3 * 0.3;
-    for (let k = 0; k < this.shepardGains.length; k++) {
-      let d = k - centre;
-      d -= Math.round(d); // wrap into [-0.5, 0.5)
+    // Shepard-ish glide: p = phase within the 5 s octave cycle. Both voices
+    // slide down one octave; the amplitude dip at p->1 masks the wrap jump.
+    const p = (t / 5) % 1;
+    const dip = 0.18 + 0.82 * Math.sin(Math.PI * p) ** 1.2;
+    const f = 2 ** -p;
+    for (let k = 0; k < this.shepardOscs.length; k++) {
+      const o = this.shepardOscs[k];
       const g = this.shepardGains[k];
-      if (g !== undefined) {
-        g.gain.value = 0.22 * Math.exp(-(d * d) / sigma2);
+      const peak = this.shepardPeaks[k];
+      if (o !== undefined && g !== undefined && peak !== undefined) {
+        o.frequency.value = (k === 0 ? 120 : 240) * f;
+        g.gain.value = peak * dip;
       }
     }
   }
@@ -221,6 +230,14 @@ export class Sound {
       o.start(ts);
       o.stop(ts + 0.05);
     }
+  }
+
+  /** Debug: current glide frequencies/gains (headless probes only). */
+  shepardDebug(): Array<{ f: number; g: number }> {
+    return this.shepardOscs.map((o, i) => ({
+      f: o.frequency.value,
+      g: this.shepardGains[i]?.gain.value ?? 0,
+    }));
   }
 
   setMuted(m: boolean): void {
