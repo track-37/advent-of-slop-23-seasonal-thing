@@ -86,15 +86,16 @@ export class Sound {
     // --- Shepard hum: six sine layers an octave apart whose gaussian
     // envelope slides down one octave every 5 s and wraps, so the pitch
     // seems to descend forever. Folded into the hum bus so it inherits the
-    // lights' character. Peak per layer stays under the hum: subtle.
+    // lights' character. Layer peaks are set against the hum's own 0.5
+    // pre-gain so the glide sits ~8 dB under the buzz: present, not loud.
     const shepardLP = ctx.createBiquadFilter();
     shepardLP.type = 'lowpass';
-    shepardLP.frequency.value = 1400;
+    shepardLP.frequency.value = 3000;
     shepardLP.connect(hum);
     for (let k = 0; k < 6; k++) {
       const o = ctx.createOscillator();
       o.type = 'sine';
-      o.frequency.value = 55 * 2 ** k;
+      o.frequency.value = 110 * 2 ** k;
       const g = ctx.createGain();
       g.gain.value = 0;
       o.connect(g).connect(shepardLP);
@@ -122,7 +123,7 @@ export class Sound {
       d -= Math.round(d); // wrap into [-0.5, 0.5)
       const g = this.shepardGains[k];
       if (g !== undefined) {
-        g.gain.value = 0.008 * Math.exp(-(d * d) / sigma2);
+        g.gain.value = 0.22 * Math.exp(-(d * d) / sigma2);
       }
     }
   }

@@ -44,6 +44,7 @@ function hash2(x: number, y: number, salt: number): number {
   h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
 }
+export { hash2 };
 
 function mulberry32(a: number): () => number {
   return () => {

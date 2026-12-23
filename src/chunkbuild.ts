@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  CELL, CHUNK, WALL_H, WALL_T, PILLAR, type ChunkData, type FixtureSpec, type World,
+  CELL, CHUNK, WALL_H, WALL_T, PILLAR, hash2, type ChunkData, type FixtureSpec, type World,
 } from './world';
 
 export interface Fixture {
@@ -55,6 +55,54 @@ function setGeoColor(g: THREE.BufferGeometry, r: number, gc: number, b: number):
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
 }
 
+/** Smooth value noise over the world plane, hashed per lattice point. */
+function vnoise(x: number, z: number, salt: number): number {
+  const xi = Math.floor(x);
+  const zi = Math.floor(z);
+  const xf = x - xi;
+  const zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = zf * zf * (3 - 2 * zf);
+  const a = hash2(xi, zi, salt);
+  const b = hash2(xi + 1, zi, salt);
+  const c = hash2(xi, zi + 1, salt);
+  const d = hash2(xi + 1, zi + 1, salt);
+  return a * (1 - u) * (1 - v) + b * u * (1 - v) + c * (1 - u) * v + d * u * v;
+}
+
+/** World-space uvs (so the fine grain never shifts between rebuilds) plus a
+ *  damp-stain shade field baked into vertex colours: random per chunk and per
+ *  visit epoch, smooth at ~scale metres, so no stain tile ever repeats. */
+function stainColors(
+  geo: THREE.BufferGeometry,
+  salt: number,
+  period: number,
+  depth: number,
+  scale: number,
+): void {
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  if (pos === undefined || uv === undefined) return;
+  const n = pos.count;
+  const col = new Float32Array(n * 3);
+  const s1 = 1 / scale;
+  const s2 = 1 / (scale * 2.7);
+  for (let i = 0; i < n; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    uv.setXY(i, x / period, z / period);
+    const n1 = vnoise(x * s1, z * s1, salt);
+    const n2 = vnoise(x * s2 + 31.7, z * s2 - 11.3, salt ^ 0x2f);
+    const m = n1 * 0.68 + n2 * 0.32;
+    const t = Math.max(0, Math.min(1, (m - 0.52) / 0.4));
+    const shade = 1 - depth * t * t * (3 - 2 * t);
+    col[i * 3] = shade;
+    col[i * 3 + 1] = shade;
+    col[i * 3 + 2] = shade;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+}
+
 /** One solid box per wall segment; big faces' uvs scaled to tile in metres. */
 function wallBox(len: number, axis: 0 | 1, c: number, a: number, b: number): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(len, WALL_H, WALL_T);
@@ -79,8 +127,6 @@ export function buildActiveWorld(
     wall: THREE.Material; floor: THREE.Material; ceil: THREE.Material; prop: THREE.Material;
     frame: THREE.Material; panel: THREE.Material; wire: THREE.Material; bulb: THREE.Material;
   },
-  carpetTex: THREE.Texture,
-  ceilTex: THREE.Texture,
 ): BuiltWorld {
   const group = new THREE.Group();
   const disposables: THREE.BufferGeometry[] = [];
@@ -149,22 +195,47 @@ export function buildActiveWorld(
   }
   for (const p of wallParts) p.dispose();
 
-  // --- Floor + ceiling: one plane each over the active bounds.
-  const fw = maxX - minX;
-  const fh = maxZ - minZ;
-  const cxm = (minX + maxX) / 2;
-  const czm = (minZ + maxZ) / 2;
-  carpetTex.repeat.set(fw / 2, fh / 2);
-  ceilTex.repeat.set(fw / 1.2, fh / 1.2);
-  const floorGeo = track(new THREE.PlaneGeometry(fw, fh));
-  const floor = new THREE.Mesh(floorGeo, mats.floor);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.set(cxm, 0, czm);
-  const ceilGeo = track(new THREE.PlaneGeometry(fw, fh));
-  const ceil = new THREE.Mesh(ceilGeo, mats.ceil);
-  ceil.rotation.x = Math.PI / 2;
-  ceil.position.set(cxm, WALL_H, czm);
-  group.add(floor, ceil);
+  // --- Floor + ceiling: per-chunk subdivided planes with WORLD-space uvs
+  // (the pattern can never shift when the active window moves) and stain
+  // fields baked into vertex colours (random per chunk and per visit epoch,
+  // so nothing repeats like a stain tile would).
+  const floorParts: THREE.BufferGeometry[] = [];
+  const ceilParts: THREE.BufferGeometry[] = [];
+  const SEG = 24;
+  // Global salts: the stain field is one continuous world-space noise, so it
+  // never repeats and never seams at a chunk border (the layout still changes
+  // per epoch; the damp patches are part of the building itself).
+  const SALT_FLOOR = 0x1234ab;
+  const SALT_CEIL = 0x6789cd;
+  for (const c of chunks) {
+    const size = CHUNK * CELL;
+    const x0 = c.cx * CHUNK * CELL;
+    const z0 = c.cy * CHUNK * CELL;
+
+    const fg = new THREE.PlaneGeometry(size, size, SEG, SEG);
+    fg.rotateX(-Math.PI / 2);
+    fg.translate(x0 + size / 2, 0, z0 + size / 2);
+    stainColors(fg, SALT_FLOOR, 2.0, 0.35, 3.5);
+    floorParts.push(fg);
+
+    const cg = new THREE.PlaneGeometry(size, size, SEG, SEG);
+    cg.rotateX(Math.PI / 2);
+    cg.translate(x0 + size / 2, WALL_H, z0 + size / 2);
+    stainColors(cg, SALT_CEIL, 1.2, 0.28, 2.6);
+    ceilParts.push(cg);
+  }
+  const floorGeo = mergeGeometries(floorParts);
+  if (floorGeo !== null) {
+    track(floorGeo);
+    group.add(new THREE.Mesh(floorGeo, mats.floor));
+  }
+  for (const p of floorParts) p.dispose();
+  const ceilGeo = mergeGeometries(ceilParts);
+  if (ceilGeo !== null) {
+    track(ceilGeo);
+    group.add(new THREE.Mesh(ceilGeo, mats.ceil));
+  }
+  for (const p of ceilParts) p.dispose();
 
   // --- Fluorescent fixtures: instanced frames + panels.
   const specs: FixtureSpec[] = [];

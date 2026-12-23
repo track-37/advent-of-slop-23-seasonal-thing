@@ -47,8 +47,8 @@ for (const t of [wallpaper, carpet, ceilingTex]) t.anisotropy = maxAniso;
 
 const mats = {
   wall: new THREE.MeshStandardMaterial({ map: wallpaper, roughness: 0.72, metalness: 0, vertexColors: true }),
-  floor: new THREE.MeshStandardMaterial({ map: carpet, roughness: 0.95, metalness: 0 }),
-  ceil: new THREE.MeshStandardMaterial({ map: ceilingTex, roughness: 0.9, metalness: 0 }),
+  floor: new THREE.MeshStandardMaterial({ map: carpet, roughness: 0.95, metalness: 0, vertexColors: true }),
+  ceil: new THREE.MeshStandardMaterial({ map: ceilingTex, roughness: 0.9, metalness: 0, vertexColors: true }),
   prop: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.05 }),
   frame: new THREE.MeshStandardMaterial({ color: 0x77776d, roughness: 0.45, metalness: 0.55 }),
   panel: new THREE.MeshBasicMaterial({ toneMapped: true }),
@@ -84,7 +84,7 @@ function rebuildWorld(): void {
     }
   }
   world.evictFar(pcx, pcz);
-  const next = buildActiveWorld(world, chunks, mats, carpet, ceilingTex);
+  const next = buildActiveWorld(world, chunks, mats);
   if (built !== null) {
     scene.remove(built.group);
     built.dispose();
@@ -290,4 +290,10 @@ requestAnimationFrame(frame);
     return out;
   },
   worldInfo: () => ({ chunks: world.chunks.size, built: built !== null }),
+  tree: (): { x: number; z: number } | null => {
+    for (const c of world.chunks.values()) {
+      if (c.tree !== null) return { x: c.tree.x, z: c.tree.z };
+    }
+    return null;
+  },
 };

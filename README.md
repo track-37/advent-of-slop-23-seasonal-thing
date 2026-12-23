@@ -20,9 +20,9 @@ lights hum. That is the whole game.
   bottom-right joystick + drag-to-look on mobile. Nothing else — no jump, no
   interact.
 - **No music.** Only the fluorescent hum-buzz, your footsteps on the carpet,
-  the occasional distant mechanical clank — and a very subtle Shepard-tone
-  descent folded into the hum, one octave every five seconds, so the building
-  seems to keep sinking.
+  the occasional distant mechanical clank — and a Shepard-tone descent folded
+  into the hum about 8 dB under the buzz, one octave every five seconds, so
+  the building seems to keep sinking.
 - **No monsters.** Rule of the house.
 
 ## What makes it feel like the Backrooms (research)
@@ -73,6 +73,11 @@ Follows the look-dev playbook this workspace converged on (days 11 + 14):
   carpet line and ceiling line) fakes the AO a shadow map would give.
 - Fog matched to the ambient yellow hides the maze edge — the rooms genuinely
   seem to continue.
+- Floor and ceiling carry **world-space UVs**, so streaming chunks in and out
+  can never shift their pattern, and their damp stains live in **per-vertex
+  noise fields** (one continuous world-space field, so nothing repeats like a
+  stain tile and nothing seams at a chunk border) while the fine grain (carpet
+  pile, tile speckle, grid lines) stays in the texture.
 - Per-wall tint jitter, damp blotches, scuffs and moisture patches in every
   procedural texture: no two walls identical, nothing pristine.
 - Flat overhead lighting needs no shadow maps — which is also the performance

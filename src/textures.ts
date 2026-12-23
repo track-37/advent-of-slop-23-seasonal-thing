@@ -126,7 +126,9 @@ export function makeWallpaper(): THREE.CanvasTexture {
   return toTexture(c, true);
 }
 
-/** Damp olive carpet, 512px = 2 m x 2 m. */
+/** Damp olive carpet: fine grain only (pile streaks + noise). The moisture
+ *  stains live in per-chunk vertex colours now — a repeated stain tile reads
+ *  as a checkerboard from two metres away. */
 export function makeCarpet(): THREE.CanvasTexture {
   const S = 512;
   const [c, ctx] = makeCanvas(S, S);
@@ -138,19 +140,13 @@ export function makeCarpet(): THREE.CanvasTexture {
     ctx.fillStyle = y % 4 === 0 ? 'rgba(60,52,26,0.05)' : 'rgba(160,144,84,0.04)';
     ctx.fillRect(0, y, S, 1);
   }
-  // Moist patches and worn paths, wrapped across the tile edges.
-  for (let i = 0; i < 8; i++) {
-    blotchWrapped(ctx, S, Math.random() * S, Math.random() * S, 50 + Math.random() * 100, '#4c421f', 0.09);
-  }
-  for (let i = 0; i < 4; i++) {
-    blotchWrapped(ctx, S, Math.random() * S, Math.random() * S, 40 + Math.random() * 80, '#8d7d48', 0.06);
-  }
   addNoise(ctx, S, S, 14);
   addNoise(ctx, S, S, 7);
   return toTexture(c, true);
 }
 
-/** Drop-ceiling tiles, 512px = 1.2 m x 1.2 m (2x2 tiles of 0.6 m). */
+/** Drop-ceiling tiles: grid + acoustic speckle only. Stains are vertex
+ *  colours, for the same reason as the carpet. */
 export function makeCeiling(): THREE.CanvasTexture {
   const S = 512;
   const T = S / 2;
@@ -158,7 +154,7 @@ export function makeCeiling(): THREE.CanvasTexture {
   ctx.fillStyle = '#d6d2c4';
   ctx.fillRect(0, 0, S, S);
 
-  // Acoustic speckle per tile, a couple of stained tiles.
+  // Acoustic speckle per tile.
   for (let ty = 0; ty < 2; ty++) {
     for (let tx = 0; tx < 2; tx++) {
       const ox = tx * T;
@@ -166,9 +162,6 @@ export function makeCeiling(): THREE.CanvasTexture {
       for (let i = 0; i < 500; i++) {
         ctx.fillStyle = Math.random() < 0.5 ? 'rgba(150,146,132,0.10)' : 'rgba(238,234,220,0.10)';
         ctx.fillRect(ox + Math.random() * T, oy + Math.random() * T, 1 + Math.random() * 2, 1);
-      }
-      if (Math.random() < 0.3) {
-        blotch(ctx, ox + T / 2 + (Math.random() - 0.5) * 80, oy + T / 2 + (Math.random() - 0.5) * 80, 40 + Math.random() * 60, '#a89877', 0.18);
       }
     }
   }
