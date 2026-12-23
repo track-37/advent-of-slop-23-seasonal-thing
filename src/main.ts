@@ -1,8 +1,9 @@
-// The Christmas Backrooms: a randomly generated maze of mono-yellow rooms,
-// humming fluorescent lights, and decorations nobody took down. No monsters.
+// The Christmas Backrooms: an infinite, randomly rearranging maze of
+// mono-yellow rooms, humming fluorescent lights, and decorations nobody took
+// down. No monsters.
 import * as THREE from 'three';
-import { CELL, EYE, WALL_H, buildCeiling, buildFloor, buildWallGeometry, collide, generateMaze } from './maze';
-import { buildDecor, type Decor } from './decor';
+import { CHUNK, CELL, EYE, WALL_H, RADIUS, World, type ChunkData } from './world';
+import { buildActiveWorld, updateFlicker, type BuiltWorld } from './chunkbuild';
 import { makeCarpet, makeCeiling, makeEnvironment, makeWallpaper } from './textures';
 import { Controls } from './controls';
 import { Sound } from './audio';
@@ -37,23 +38,23 @@ scene.environmentIntensity = 0.35;
 envTex.dispose();
 pmrem.dispose();
 
-// --- World ----------------------------------------------------------------
-const maze = generateMaze(23, 23);
+// --- Materials (created once, shared by every rebuild) --------------------
 const wallpaper = makeWallpaper();
 const carpet = makeCarpet();
 const ceilingTex = makeCeiling();
 const maxAniso = renderer.capabilities.getMaxAnisotropy();
 for (const t of [wallpaper, carpet, ceilingTex]) t.anisotropy = maxAniso;
 
-const wallMat = new THREE.MeshStandardMaterial({
-  map: wallpaper, roughness: 0.72, metalness: 0, vertexColors: true,
-});
-scene.add(new THREE.Mesh(buildWallGeometry(maze), wallMat));
-scene.add(buildFloor(maze, carpet));
-scene.add(buildCeiling(maze, ceilingTex));
-
-const decor: Decor = buildDecor(maze);
-scene.add(decor.group);
+const mats = {
+  wall: new THREE.MeshStandardMaterial({ map: wallpaper, roughness: 0.72, metalness: 0, vertexColors: true }),
+  floor: new THREE.MeshStandardMaterial({ map: carpet, roughness: 0.95, metalness: 0 }),
+  ceil: new THREE.MeshStandardMaterial({ map: ceilingTex, roughness: 0.9, metalness: 0 }),
+  prop: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.05 }),
+  frame: new THREE.MeshStandardMaterial({ color: 0x77776d, roughness: 0.45, metalness: 0.55 }),
+  panel: new THREE.MeshBasicMaterial({ toneMapped: true }),
+  wire: new THREE.LineBasicMaterial({ color: 0x1c1a14 }),
+  bulb: new THREE.MeshBasicMaterial({ toneMapped: true }),
+};
 
 // --- Lights: flat overhead fill + a pool of 4 point lights that hop to the
 // nearest fixtures, so mobile GPUs never see more than 5 point lights. -----
@@ -66,58 +67,45 @@ for (let i = 0; i < 4; i++) {
   scene.add(l);
   pool.push(l);
 }
-const treeLight = new THREE.PointLight(0xffb46b, 6, 8, 2);
-treeLight.position.copy(decor.treePos).setY(1.3);
-scene.add(treeLight);
 
-let poolTimer = 0;
-const prevLevel = new Float32Array(decor.fixtures.length).fill(1);
-function updateLightPool(): void {
-  const px = camera.position.x;
-  const pz = camera.position.z;
-  const sorted = decor.fixtures
-    .map((f, i) => ({ f, i, d2: (f.x - px) ** 2 + (f.z - pz) ** 2 }))
-    .filter((s) => s.f.lit)
-    .sort((a, b) => a.d2 - b.d2)
-    .slice(0, pool.length);
-  pool.forEach((l, i) => {
-    const s = sorted[i];
-    if (s === undefined) {
-      l.intensity = 0;
-      return;
+// --- World ----------------------------------------------------------------
+const world = new World();
+let built: BuiltWorld | null = null;
+let builtChunkX = NaN;
+let builtChunkZ = NaN;
+
+function rebuildWorld(): void {
+  const pcx = Math.floor(camera.position.x / CELL / CHUNK);
+  const pcz = Math.floor(camera.position.z / CELL / CHUNK);
+  const chunks: ChunkData[] = [];
+  for (let dx = -RADIUS; dx <= RADIUS; dx++) {
+    for (let dy = -RADIUS; dy <= RADIUS; dy++) {
+      chunks.push(world.ensure(pcx + dx, pcz + dy));
     }
-    l.position.set(s.f.x, WALL_H - 0.3, s.f.z);
-    l.intensity = 9 * s.f.level;
-    // A pooled fixture dropping out = audible flicker buzz when it is close.
-    if (prevLevel[s.i]! > 0.5 && s.f.level < 0.5 && s.d2 < 64) sound.flickerBuzz(true);
-    prevLevel[s.i] = s.f.level;
-  });
+  }
+  world.evictFar(pcx, pcz);
+  const next = buildActiveWorld(world, chunks, mats, carpet, ceilingTex);
+  if (built !== null) {
+    scene.remove(built.group);
+    built.dispose();
+  }
+  scene.add(next.group);
+  built = next;
+  builtChunkX = pcx;
+  builtChunkZ = pcz;
 }
 
-// --- Player ---------------------------------------------------------------
-const pos = new THREE.Vector3((maze.spawnX + 0.5) * CELL, EYE, (maze.spawnZ + 0.5) * CELL);
+const pos = new THREE.Vector3((world.spawnX + 0.5) * CELL, EYE, (world.spawnZ + 0.5) * CELL);
+camera.position.copy(pos);
 const controls = new Controls(canvas, app);
-// Face an open side of the spawn cell, never a wall.
-let spawnYaw = 0;
-{
-  const sx = maze.spawnX;
-  const sy = maze.spawnZ;
-  const openN = maze.hWall[sy * maze.w + sx] === 0;
-  const openE = sx < maze.w - 1 && maze.vWall[(sx + 1) * maze.h + sy] === 0;
-  const openS = sy < maze.h - 1 && maze.hWall[(sy + 1) * maze.w + sx] === 0;
-  if (openN) controls.yaw = 0;
-  else if (openE) controls.yaw = -Math.PI / 2;
-  else if (openS) controls.yaw = Math.PI;
-  else controls.yaw = Math.PI / 2;
-  spawnYaw = controls.yaw;
-}
+controls.yaw = world.spawnYaw;
 controls.initTouch();
 const sound = new Sound();
 const SPEED_WALK = 2.7;
 const SPEED_SPRINT = 4.6;
 let bobPhase = 0;
 let prevBobSin = 0;
-let movedSmooth = 0; // 0..1, how much of the last frame was actually moving
+let movedSmooth = 0;
 
 const fwd = new THREE.Vector3();
 const right = new THREE.Vector3();
@@ -133,7 +121,7 @@ function stepPlayer(dt: number): void {
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
   pos.x += (fwd.x * ax.y + right.x * ax.x) * speed * dt;
   pos.z += (fwd.z * ax.y + right.z * ax.x) * speed * dt;
-  collide(maze, pos);
+  world.collide(pos);
 
   // Subtle head bob + synced footsteps; both scale with speed.
   bobPhase += dt * 7.6 * (speed / SPEED_WALK) * movedSmooth;
@@ -145,6 +133,37 @@ function stepPlayer(dt: number): void {
   camera.position.set(pos.x, EYE + bobY, pos.z);
   camera.rotation.y = yaw;
   camera.rotation.x = controls.pitch;
+
+  // Crossed a chunk boundary? Rebuild the active set (rare, cheap).
+  const pcx = Math.floor(pos.x / CELL / CHUNK);
+  const pcz = Math.floor(pos.z / CELL / CHUNK);
+  if (pcx !== builtChunkX || pcz !== builtChunkZ) rebuildWorld();
+}
+
+// --- Light pool -----------------------------------------------------------
+let poolTimer = 0;
+const prevLevel = new Map<number, number>();
+function updateLightPool(): void {
+  if (built === null) return;
+  const px = camera.position.x;
+  const pz = camera.position.z;
+  const sorted = built.fixtures
+    .map((f, i) => ({ f, i, d2: (f.spec.x - px) ** 2 + (f.spec.z - pz) ** 2 }))
+    .filter((s) => s.f.spec.lit)
+    .sort((a, b) => a.d2 - b.d2)
+    .slice(0, pool.length);
+  pool.forEach((l, i) => {
+    const s = sorted[i];
+    if (s === undefined) {
+      l.intensity = 0;
+      return;
+    }
+    l.position.set(s.f.spec.x, WALL_H - 0.3, s.f.spec.z);
+    l.intensity = 9 * s.f.level;
+    const prev = prevLevel.get(s.i) ?? 1;
+    if (prev > 0.5 && s.f.level < 0.5 && s.d2 < 64) sound.flickerBuzz(true);
+    prevLevel.set(s.i, s.f.level);
+  });
 }
 
 // --- Resize: size from the canvas box, never innerHeight (mobile 100vh). --
@@ -194,7 +213,6 @@ if (coarse) {
   const how = document.querySelector<HTMLElement>('#how');
   if (how !== null) how.textContent = 'The joystick at the bottom right walks; drag anywhere else on the screen to look around.';
 }
-const muteBtn = document.querySelector<HTMLButtonElement>('#mute');
 let entered = false;
 function enter(): void {
   if (entered) return;
@@ -207,14 +225,19 @@ enterBtn?.addEventListener('click', enter);
 canvas.addEventListener('click', () => {
   if (entered && !coarse) controls.requestLock();
 });
-muteBtn?.addEventListener('click', () => {
-  const m = !sound.muted;
-  sound.setMuted(m);
-  muteBtn.textContent = m ? '🔇' : '🔊';
-  muteBtn.setAttribute('aria-pressed', String(m));
-});
+muteBtnClick();
+function muteBtnClick(): void {
+  const muteBtn = document.querySelector<HTMLButtonElement>('#mute');
+  muteBtn?.addEventListener('click', () => {
+    const m = !sound.muted;
+    sound.setMuted(m);
+    muteBtn.textContent = m ? '🔇' : '🔊';
+    muteBtn.setAttribute('aria-pressed', String(m));
+  });
+}
 
 // --- Loop (wrapped: a throw must not kill the page silently). -------------
+rebuildWorld();
 let last = performance.now();
 let lastErr = 0;
 function frame(now: number): void {
@@ -224,7 +247,7 @@ function frame(now: number): void {
   try {
     const dt = Math.min(0.05, dtMs / 1000);
     stepPlayer(dt);
-    decor.update(now / 1000);
+    if (built !== null) updateFlicker(built, now / 1000);
     sound.update(now / 1000);
     poolTimer -= dt;
     if (poolTimer <= 0) {
@@ -251,9 +274,7 @@ requestAnimationFrame(frame);
   quality: () => ({ qIdx, pixelRatio: prBase * steps[qIdx]! }),
   info: () => ({ ...renderer.info.render }),
   pos: () => ({ x: pos.x, z: pos.z, yaw: controls.yaw }),
-  spawn: () => ({ x: (maze.spawnX + 0.5) * CELL, z: (maze.spawnZ + 0.5) * CELL, yaw: spawnYaw }),
-  maze: () => ({ w: maze.w, h: maze.h, walls: maze.segs.length }),
-  tree: () => ({ x: decor.treePos.x, z: decor.treePos.z }),
+  spawn: () => ({ x: (world.spawnX + 0.5) * CELL, z: (world.spawnZ + 0.5) * CELL, yaw: world.spawnYaw }),
   tp: (x: number, z: number): void => {
     pos.set(x, EYE, z);
   },
@@ -262,10 +283,11 @@ requestAnimationFrame(frame);
     controls.pitch = pitch;
   },
   panels: () => {
-    const c = decor.panelMesh.instanceColor;
+    const c = built?.panelMesh.instanceColor ?? null;
     if (c === null) return null;
     const out: number[] = [];
     for (let i = 0; i < 6; i++) out.push(c.getX(i), c.getY(i), c.getZ(i));
     return out;
   },
+  worldInfo: () => ({ chunks: world.chunks.size, built: built !== null }),
 };

@@ -5,18 +5,36 @@ Advent of AI Slop, day 23 ("Seasonal Thing" — a winter-themed horror).
 You noclipped out of reality. It is December, somewhere: an endless sprawl of
 mono-yellow rooms, damp carpet, humming fluorescent lights — and Christmas
 decorations nobody ever took down. String lights sag under the ceiling tiles,
-presents sit unopened on the carpet, and one tree stands in the farthest room.
-There is nothing in here with you. The lights hum. That is the whole game.
+presents sit unopened on the carpet, and every so often a tree with a star
+stands in a room nobody decorated. There is nothing in here with you. The
+lights hum. That is the whole game.
 
-- **Randomly generated**: a new 23×23 maze, fixture layout, flicker pattern,
-  string-light routes, present placement and tree position on every visit.
-- **Controls**: WASD (or arrows) + mouse-look on desktop; bottom-right
-  joystick + drag-to-look on mobile. Nothing else — no jump, no interact.
+- **Infinite and rearranging**: the maze is generated per 8×8-cell chunk from a
+  deterministic hash of (chunk coords, visit epoch, world seed). Chunks load
+  around you and evict behind you; **re-entering a chunk rolls a new epoch, so
+  the rooms quietly rearrange themselves** and the way you came in is not the
+  way you will find it again. Nothing is saved, nothing to load.
+- **Randomly generated**: a new world seed, fixture layout, flicker pattern,
+  string-light routes, present placement and tree positions every visit.
+- **Controls**: WASD (or arrows) + mouse-look on desktop, **Shift to sprint**;
+  bottom-right joystick + drag-to-look on mobile. Nothing else — no jump, no
+  interact.
 - **No music.** Only the fluorescent hum-buzz, your footsteps on the carpet,
-  and the occasional distant mechanical clank from somewhere in the building.
+  the occasional distant mechanical clank — and a very subtle Shepard-tone
+  descent folded into the hum, one octave every five seconds, so the building
+  seems to keep sinking.
 - **No monsters.** Rule of the house.
 
 ## What makes it feel like the Backrooms (research)
+
+The world is infinite in the Minecraft sense: three by three chunks of 8×8
+cells stay resident (a 24×24-cell window, ~82 m across, comfortably wider than
+the 27 m fog), everything outside is evicted, and crossing a chunk boundary
+rebuilds the merged meshes in one go. Wall lines on chunk borders are computed
+from a global hash, so a border looks identical no matter which side asks;
+interior walls come from a seeded recursive-backtracker carve per chunk. The
+creep is free: because re-entry re-rolls the chunk's epoch, progress cannot be
+saved *or* recalled — the building forgets you and reshuffles.
 
 - The Backrooms began as a 2019 [/x/ thread](https://en.wikipedia.org/wiki/The_Backrooms)
   around a photo of an empty, yellow, carpeted room under fluorescent light —
@@ -68,18 +86,20 @@ Playwright, 300-frame rAF samples after a 2.5 s warm-up:
 
 | viewport | avg frame | p95 frame | draw calls | triangles |
 | --- | --- | --- | --- | --- |
-| 1280×800 desktop | ~113 ms | ~150 ms | 8–11 | ~80 k |
-| 390×844 mobile portrait | ~34 ms | ~50 ms | 8–11 | ~82 k |
+| 1280×800 desktop | ~113 ms | ~150 ms | 8 | ~90–100 k |
+| 390×844 mobile portrait | ~34 ms | ~50 ms | 8 | ~90–100 k |
 
 Read that as "the CPU-only rasteriser manages ~9 fps at desktop size and ~29
 fps at phone size on a scene that costs a real GPU almost nothing": the budget
 that matters is the one below, and the adaptive-resolution ladder is the thing
 that protects a weak phone's fill rate.
 
-- **Draw calls: 8–11 per frame.** All walls + pillars merge into one geometry;
-  floor and ceiling are one plane each; all fluorescent frames and panels are
-  two `InstancedMesh`es; all string-light wires are one `LineSegments`, all
-  bulbs one `InstancedMesh`; all presents merge into one vertex-coloured mesh.
+- **Draw calls: 8 per frame.** All walls + pillars of the active window merge
+  into one geometry (rebuilt only when you cross a chunk boundary); floor and
+  ceiling are one plane each; all fluorescent frames and panels are two
+  `InstancedMesh`es; all string-light wires are one `LineSegments`, all bulbs
+  (string + tree) one `InstancedMesh`; all presents and tree cones merge into
+  one vertex-coloured mesh.
 - **Lights: max 5 point lights.** A pool of 4 point lights hops to the nearest
   fixtures as you walk; everything else is emissive panels + hemisphere fill.
   No shadow maps anywhere.
@@ -95,11 +115,13 @@ that protects a weak phone's fill rate.
 ## How it was made
 
 Made with OpenCode and Qwen 4, December 23, 2026. Everything is procedural:
-textures are canvas-painted at boot, the maze is a recursive-backtracker carve
-with random wall removal, audio is pure WebAudio synthesis (120 Hz saw +
-harmonics + bandpassed noise for the tube buzz; filtered-noise footsteps;
-randomised triangle-wave clanks). No assets, no network calls, no runtime
-dependencies beyond three.js.
+textures are canvas-painted at boot, the world is a per-chunk
+recursive-backtracker carve with random wall removal, generated on demand
+around the player and rearranged on re-entry, audio is pure WebAudio synthesis
+(120 Hz saw + harmonics + bandpassed noise for the tube buzz; filtered-noise
+footsteps; randomised triangle-wave clanks; a six-layer Shepard glide folded
+into the hum). No assets, no network calls, no runtime dependencies beyond
+three.js.
 
 Tokens (session `ses_d5ed91154ffe1m5fMnZ4Hd5w9q`, as of the final push):
 3,653,610 in / 54,562 out / 65,645 reasoning / 11,720,596 cache-read.
