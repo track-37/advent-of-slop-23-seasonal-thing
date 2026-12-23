@@ -41,6 +41,24 @@ function blotch(
   ctx.restore();
 }
 
+/** Blotch drawn nine times (±S in both axes) so the tile wraps seamlessly —
+ *  a blotch cut by the tile edge shows up as a grid of squares in-world. */
+function blotchWrapped(
+  ctx: CanvasRenderingContext2D,
+  S: number,
+  x: number,
+  y: number,
+  r: number,
+  color: string,
+  alpha: number,
+): void {
+  for (const ox of [-S, 0, S]) {
+    for (const oy of [-S, 0, S]) {
+      blotch(ctx, x + ox, y + oy, r, color, alpha);
+    }
+  }
+}
+
 function toTexture(c: HTMLCanvasElement, repeat = false): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -72,12 +90,12 @@ export function makeWallpaper(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 2, S);
   ctx.fillRect(256, 0, 1, S);
 
-  // Damp blotches and scuffs.
+  // Damp blotches and scuffs (wrapped so the tile is seamless).
   for (let i = 0; i < 9; i++) {
-    blotch(ctx, Math.random() * S, Math.random() * S, 40 + Math.random() * 90, '#8f7d3e', 0.07);
+    blotchWrapped(ctx, S, Math.random() * S, Math.random() * S, 40 + Math.random() * 90, '#8f7d3e', 0.05);
   }
   for (let i = 0; i < 5; i++) {
-    blotch(ctx, Math.random() * S, Math.random() * S, 30 + Math.random() * 70, '#c9b768', 0.06);
+    blotchWrapped(ctx, S, Math.random() * S, Math.random() * S, 30 + Math.random() * 70, '#c9b768', 0.045);
   }
   ctx.strokeStyle = 'rgba(110,96,44,0.18)';
   ctx.lineWidth = 2;
@@ -117,18 +135,18 @@ export function makeCarpet(): THREE.CanvasTexture {
 
   // Pile direction: faint horizontal streaks.
   for (let y = 0; y < S; y += 2) {
-    ctx.fillStyle = y % 4 === 0 ? 'rgba(60,52,26,0.06)' : 'rgba(160,144,84,0.05)';
+    ctx.fillStyle = y % 4 === 0 ? 'rgba(60,52,26,0.05)' : 'rgba(160,144,84,0.04)';
     ctx.fillRect(0, y, S, 1);
   }
-  // Moist patches and worn paths.
+  // Moist patches and worn paths, wrapped across the tile edges.
   for (let i = 0; i < 8; i++) {
-    blotch(ctx, Math.random() * S, Math.random() * S, 50 + Math.random() * 100, '#4c421f', 0.16);
+    blotchWrapped(ctx, S, Math.random() * S, Math.random() * S, 50 + Math.random() * 100, '#4c421f', 0.09);
   }
   for (let i = 0; i < 4; i++) {
-    blotch(ctx, Math.random() * S, Math.random() * S, 40 + Math.random() * 80, '#8d7d48', 0.1);
+    blotchWrapped(ctx, S, Math.random() * S, Math.random() * S, 40 + Math.random() * 80, '#8d7d48', 0.06);
   }
-  addNoise(ctx, S, S, 18);
-  addNoise(ctx, S, S, 8);
+  addNoise(ctx, S, S, 14);
+  addNoise(ctx, S, S, 7);
   return toTexture(c, true);
 }
 

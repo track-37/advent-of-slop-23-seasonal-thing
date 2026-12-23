@@ -164,19 +164,19 @@ function tinted(geo: THREE.BufferGeometry, tint: number): THREE.BufferGeometry {
   return geo;
 }
 
-/** One double-sided plane per wall segment, all merged into a single geometry. */
+/** One solid box per wall segment (real thickness, visible at corners and
+ *  free ends), all merged into a single geometry. */
 export function buildWallGeometry(m: Maze): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const uvScale = CELL / 1.4; // wallpaper texture covers 1.4 m
   for (const s of m.segs) {
     const len = s.b - s.a;
-    const g = new THREE.PlaneGeometry(len, WALL_H);
-    // UV: u spans the length in 1.4 m tiles, v spans the full height.
+    // Length along X, thickness along Z; the two big faces are +Z/-Z
+    // (BoxGeometry uv verts 16..23), scaled so the pattern tiles in metres.
+    const g = new THREE.BoxGeometry(len, WALL_H, WALL_T);
     const uv = g.attributes.uv;
     if (uv !== undefined) {
-      for (let i = 0; i < uv.count; i++) {
-        uv.setXY(i, uv.getX(i) * uvScale, uv.getY(i));
-      }
+      for (let i = 16; i < 24; i++) uv.setX(i, uv.getX(i) * uvScale);
     }
     const tint = 0.92 + Math.random() * 0.14;
     tinted(g, tint);

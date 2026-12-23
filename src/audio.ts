@@ -7,6 +7,7 @@ export class Sound {
   private noiseBuf: AudioBuffer | null = null;
   private nextClank = 0;
   private started = false;
+  private shepardGains: GainNode[] = [];
   muted = false;
 
   /** Must be called from a user gesture. */
@@ -82,16 +83,47 @@ export class Sound {
     lfo.connect(lfoGain).connect(hum.gain);
     lfo.start();
 
+    // --- Shepard hum: six sine layers an octave apart whose gaussian
+    // envelope slides down one octave every 5 s and wraps, so the pitch
+    // seems to descend forever. Folded into the hum bus so it inherits the
+    // lights' character. Peak per layer stays under the hum: subtle.
+    const shepardLP = ctx.createBiquadFilter();
+    shepardLP.type = 'lowpass';
+    shepardLP.frequency.value = 1400;
+    shepardLP.connect(hum);
+    for (let k = 0; k < 6; k++) {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = 55 * 2 ** k;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      o.connect(g).connect(shepardLP);
+      o.start();
+      this.shepardGains.push(g);
+    }
+
     this.nextClank = ctx.currentTime + 10 + Math.random() * 15;
   }
 
-  /** Call every frame; schedules the random distant clanks. */
+  /** Call every frame; schedules the random distant clanks and slides the
+   *  Shepard envelope down one octave per five seconds. */
   update(t: number): void {
     const ctx = this.ctx;
     if (ctx === null) return;
     if (t >= this.nextClank) {
       this.clank();
       this.nextClank = t + 18 + Math.random() * 35;
+    }
+    // Shepard: envelope centre slides down; wrap keeps it seamless.
+    const centre = (t / 5) % 1;
+    const sigma2 = 2 * 0.3 * 0.3;
+    for (let k = 0; k < this.shepardGains.length; k++) {
+      let d = k - centre;
+      d -= Math.round(d); // wrap into [-0.5, 0.5)
+      const g = this.shepardGains[k];
+      if (g !== undefined) {
+        g.gain.value = 0.008 * Math.exp(-(d * d) / sigma2);
+      }
     }
   }
 

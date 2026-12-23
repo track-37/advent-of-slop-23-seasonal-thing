@@ -170,6 +170,11 @@ export class Controls {
     return { x, y };
   }
 
+  /** Hold Shift to sprint (desktop only; the joystick has no sprint). */
+  get sprint(): boolean {
+    return this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+  }
+
   /** Show the joystick on coarse pointers at boot. */
   initTouch(): void {
     if (window.matchMedia('(pointer: coarse)').matches) this.setJoyVisible(true);

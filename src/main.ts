@@ -46,7 +46,7 @@ const maxAniso = renderer.capabilities.getMaxAnisotropy();
 for (const t of [wallpaper, carpet, ceilingTex]) t.anisotropy = maxAniso;
 
 const wallMat = new THREE.MeshStandardMaterial({
-  map: wallpaper, roughness: 0.72, metalness: 0, side: THREE.DoubleSide, vertexColors: true,
+  map: wallpaper, roughness: 0.72, metalness: 0, vertexColors: true,
 });
 scene.add(new THREE.Mesh(buildWallGeometry(maze), wallMat));
 scene.add(buildFloor(maze, carpet));
@@ -98,6 +98,7 @@ function updateLightPool(): void {
 const pos = new THREE.Vector3((maze.spawnX + 0.5) * CELL, EYE, (maze.spawnZ + 0.5) * CELL);
 const controls = new Controls(canvas, app);
 // Face an open side of the spawn cell, never a wall.
+let spawnYaw = 0;
 {
   const sx = maze.spawnX;
   const sy = maze.spawnZ;
@@ -108,10 +109,12 @@ const controls = new Controls(canvas, app);
   else if (openE) controls.yaw = -Math.PI / 2;
   else if (openS) controls.yaw = Math.PI;
   else controls.yaw = Math.PI / 2;
+  spawnYaw = controls.yaw;
 }
 controls.initTouch();
 const sound = new Sound();
-const SPEED = 2.7;
+const SPEED_WALK = 2.7;
+const SPEED_SPRINT = 4.6;
 let bobPhase = 0;
 let prevBobSin = 0;
 let movedSmooth = 0; // 0..1, how much of the last frame was actually moving
@@ -123,16 +126,17 @@ function stepPlayer(dt: number): void {
   const ax = controls.moveAxis();
   const moving = Math.abs(ax.x) > 0.01 || Math.abs(ax.y) > 0.01;
   movedSmooth += ((moving ? 1 : 0) - movedSmooth) * Math.min(1, dt * 10);
+  const speed = controls.sprint ? SPEED_SPRINT : SPEED_WALK;
 
   const yaw = controls.yaw;
   fwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
-  pos.x += (fwd.x * ax.y + right.x * ax.x) * SPEED * dt;
-  pos.z += (fwd.z * ax.y + right.z * ax.x) * SPEED * dt;
+  pos.x += (fwd.x * ax.y + right.x * ax.x) * speed * dt;
+  pos.z += (fwd.z * ax.y + right.z * ax.x) * speed * dt;
   collide(maze, pos);
 
-  // Subtle head bob + synced footsteps.
-  bobPhase += dt * 7.6 * movedSmooth;
+  // Subtle head bob + synced footsteps; both scale with speed.
+  bobPhase += dt * 7.6 * (speed / SPEED_WALK) * movedSmooth;
   const bobSin = Math.sin(bobPhase);
   const bobY = bobSin * 0.016 * movedSmooth;
   if (prevBobSin <= 0 && bobSin > 0 && movedSmooth > 0.4) sound.step();
@@ -188,7 +192,7 @@ const intro = document.querySelector<HTMLElement>('#intro');
 const enterBtn = document.querySelector<HTMLButtonElement>('#enter');
 if (coarse) {
   const how = document.querySelector<HTMLElement>('#how');
-  if (how !== null) how.textContent = 'Joystick (bottom-right) to walk · drag anywhere else to look';
+  if (how !== null) how.textContent = 'The joystick at the bottom right walks; drag anywhere else on the screen to look around.';
 }
 const muteBtn = document.querySelector<HTMLButtonElement>('#mute');
 let entered = false;
@@ -247,6 +251,7 @@ requestAnimationFrame(frame);
   quality: () => ({ qIdx, pixelRatio: prBase * steps[qIdx]! }),
   info: () => ({ ...renderer.info.render }),
   pos: () => ({ x: pos.x, z: pos.z, yaw: controls.yaw }),
+  spawn: () => ({ x: (maze.spawnX + 0.5) * CELL, z: (maze.spawnZ + 0.5) * CELL, yaw: spawnYaw }),
   maze: () => ({ w: maze.w, h: maze.h, walls: maze.segs.length }),
   tree: () => ({ x: decor.treePos.x, z: decor.treePos.z }),
   tp: (x: number, z: number): void => {
