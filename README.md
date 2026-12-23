@@ -124,7 +124,7 @@ into the hum). No assets, no network calls, no runtime dependencies beyond
 three.js.
 
 Tokens (session `ses_d5ed91154ffe1m5fMnZ4Hd5w9q`, as of the final push):
-3,653,610 in / 54,562 out / 65,645 reasoning / 11,720,596 cache-read.
+5,695,421 in / 84,180 out / 88,937 reasoning / 19,044,769 cache-read.
 
 ## Sources
 
