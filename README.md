@@ -20,10 +20,13 @@ lights hum. That is the whole game.
   bottom-right joystick + drag-to-look on mobile. Nothing else — no jump, no
   interact.
 - **No music.** Only the fluorescent hum-buzz, your footsteps on the carpet,
-  the occasional distant mechanical clank — and a low Shepard-ish glide folded
-  into the hum: two voices an octave apart (120→60 and 240→120 Hz) under a
-  heavy 400 Hz lowpass, sliding down one octave every five seconds, with an
-  amplitude dip at each wrap so the jump is masked. The building keeps sinking.
+  the occasional distant mechanical clank — and a real Shepard stack folded
+  into the hum: five static octaves (30–480 Hz) under a heavy 400 Hz
+  lowpass, a gaussian window sliding down one octave every five seconds, a
+  low-heavy amplitude profile (loudest at 60 Hz, slow steady fall-off upward)
+  and gains normalised to a constant total — so the tone descends forever
+  without ever pulsing, and each voice re-enters at the quiet top of the
+  stack where you cannot hear it arrive.
 - **No monsters.** Rule of the house.
 
 ## What makes it feel like the Backrooms (research)

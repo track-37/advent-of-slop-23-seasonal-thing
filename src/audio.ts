@@ -1,6 +1,11 @@
 // All-synth WebAudio: the fluorescent hum-buzz, carpet footsteps, and
 // occasional distant mechanical clanks (the building is alive, nobody is).
 // No music, ever.
+// The Shepard stack: five octaves, low-heavy profile (loudest at 60 Hz,
+// slow steady fall-off upward), gaussian window sliding down one octave / 5 s.
+const SHEP_FREQS = [30, 60, 120, 240, 480];
+const SHEP_PROFILE = [0.85, 1, 0.7, 0.5, 0.35];
+
 export class Sound {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -9,7 +14,6 @@ export class Sound {
   private started = false;
   private shepardGains: GainNode[] = [];
   private shepardOscs: OscillatorNode[] = [];
-  private shepardPeaks: number[] = [];
   muted = false;
 
   /** Must be called from a user gesture. */
@@ -85,18 +89,19 @@ export class Sound {
     lfo.connect(lfoGain).connect(hum.gain);
     lfo.start();
 
-    // --- Shepard-ish hum: two voices an octave apart (120->60 and 240->120)
-    // glide down together, one octave every 5 s. A true octave-stack Shepard
-    // needs its envelope wrap period != layer spacing; with the old 6-layer
-    // stack every layer got identical amplitude (bright, static). This pair
-    // stays in the 60-240 Hz band under a heavy lowpass, and the frequency
-    // wrap (60->120) is masked by an amplitude dip at the cycle boundary.
+    // --- Shepard hum: a real stack. Five static octaves (30-480 Hz) whose
+    // amplitudes follow a gaussian window sliding down one octave per 5 s,
+    // wrapped over the stack's own range so the descent never ends. A static
+    // profile keeps it low: loudest at 60 Hz, slight dip at 30, slow steady
+    // fall-off upward. Every frame the gains are normalised to a constant
+    // total, so the tone can never pulse, and the frequencies never change,
+    // so the wrap cannot click. Folded into the hum bus for its character.
     const shepardLP = ctx.createBiquadFilter();
     shepardLP.type = 'lowpass';
     shepardLP.frequency.value = 400;
     shepardLP.Q.value = 0.7;
     shepardLP.connect(hum);
-    for (const [freq, peak] of [[120, 0.22], [240, 0.14]] as const) {
+    for (const freq of SHEP_FREQS) {
       const o = ctx.createOscillator();
       o.type = 'sine';
       o.frequency.value = freq;
@@ -106,7 +111,6 @@ export class Sound {
       o.start();
       this.shepardOscs.push(o);
       this.shepardGains.push(g);
-      this.shepardPeaks.push(peak);
     }
 
     this.nextClank = ctx.currentTime + 10 + Math.random() * 15;
@@ -121,18 +125,24 @@ export class Sound {
       this.clank();
       this.nextClank = t + 18 + Math.random() * 35;
     }
-    // Shepard-ish glide: p = phase within the 5 s octave cycle. Both voices
-    // slide down one octave; the amplitude dip at p->1 masks the wrap jump.
-    const p = (t / 5) % 1;
-    const dip = 0.18 + 0.82 * Math.sin(Math.PI * p) ** 1.2;
-    const f = 2 ** -p;
-    for (let k = 0; k < this.shepardOscs.length; k++) {
-      const o = this.shepardOscs[k];
+    // Shepard stack: window centre slides down one octave per 5 s (starting
+    // at the top of the stack so the dominant always falls); gains are
+    // normalised to a constant total so the level never pulses.
+    const c = 4 - t / 5;
+    const amps: number[] = [];
+    let sum = 0;
+    for (let k = 0; k < SHEP_FREQS.length; k++) {
+      let d = k - c;
+      d -= SHEP_FREQS.length * Math.round(d / SHEP_FREQS.length);
+      const a = SHEP_PROFILE[k]! * Math.exp(-(d * d) / (2 * 1.3 * 1.3));
+      amps.push(a);
+      sum += a;
+    }
+    for (let k = 0; k < this.shepardGains.length; k++) {
       const g = this.shepardGains[k];
-      const peak = this.shepardPeaks[k];
-      if (o !== undefined && g !== undefined && peak !== undefined) {
-        o.frequency.value = (k === 0 ? 120 : 240) * f;
-        g.gain.value = peak * dip;
+      const a = amps[k];
+      if (g !== undefined && a !== undefined && sum > 0) {
+        g.gain.value = 0.26 * (a / sum);
       }
     }
   }
