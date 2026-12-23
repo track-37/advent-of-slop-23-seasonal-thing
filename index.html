@@ -2,21 +2,141 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>My Advent of AI Slop entry</title>
-    <meta name="description" content="Made for Advent of AI Slop, December 2026." />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Seasonal Thing — the Christmas Backrooms</title>
+    <meta name="description" content="You noclipped out of reality and it is December somewhere. A randomly generated Backrooms of mono-yellow rooms, humming fluorescent lights and Christmas decorations nobody took down. No monsters. WASD only." />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="My Advent of AI Slop entry" />
-    <meta property="og:description" content="Made for Advent of AI Slop, December 2026." />
+    <meta property="og:title" content="Seasonal Thing — the Christmas Backrooms" />
+    <meta property="og:description" content="A randomly generated Backrooms: mono-yellow rooms, humming fluorescents, Christmas decorations nobody took down. No monsters. WASD only." />
     <meta property="og:url" content="%VITE_SITE_URL%/" />
     <meta property="og:image" content="%VITE_SITE_URL%/preview.png" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23b4a153'/%3E%3Crect x='2' y='3' width='12' height='2' fill='%23fff6d8'/%3E%3Crect x='2' y='9' width='12' height='2' fill='%23fff6d8'/%3E%3C/svg%3E" />
     <script type="module" src="./src/badge.ts"></script>
     <script type="module" src="./src/main.ts"></script>
+    <style>
+      html, body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #14110a;
+      }
+      #app {
+        position: fixed;
+        inset: 0;
+      }
+      #view {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none;
+      }
+      /* Vignette: cheap mood, no post-processing pass. */
+      #vignette {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(ellipse at center, rgba(0,0,0,0) 52%, rgba(18,14,4,0.5) 100%);
+      }
+      #mute {
+        position: fixed;
+        top: 0.6rem;
+        left: 0.6rem;
+        z-index: 30;
+        width: 2.4rem;
+        height: 2.4rem;
+        border: 1px solid rgba(255,255,255,0.25);
+        border-radius: 0.5rem;
+        background: rgba(20,17,10,0.55);
+        color: #fff;
+        font-size: 1.1rem;
+        cursor: pointer;
+      }
+      #intro {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(12,10,4,0.82);
+        color: #e8dfc2;
+        font: 400 1rem/1.55 system-ui, sans-serif;
+        text-align: center;
+        padding: 1rem;
+      }
+      #intro .card {
+        max-width: 30rem;
+      }
+      #intro h1 {
+        font: 700 1.5rem/1.2 system-ui, sans-serif;
+        color: #f3e9c8;
+        margin: 0 0 0.6rem;
+      }
+      #intro p {
+        margin: 0.4rem 0;
+      }
+      #intro .dim {
+        color: #a99f7e;
+        font-size: 0.85rem;
+      }
+      #enter {
+        margin-top: 1rem;
+        padding: 0.6rem 1.6rem;
+        border: 1px solid #c9b458;
+        border-radius: 0.5rem;
+        background: #2a2413;
+        color: #f3e9c8;
+        font: 700 1rem system-ui, sans-serif;
+        cursor: pointer;
+      }
+      #enter:hover {
+        background: #3a3219;
+      }
+      /* Joystick, bottom-right. */
+      #joy {
+        position: fixed;
+        right: calc(1rem + env(safe-area-inset-right, 0px));
+        bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+        z-index: 30;
+        width: 7.5rem;
+        height: 7.5rem;
+        border-radius: 50%;
+        background: rgba(30,26,14,0.35);
+        border: 2px solid rgba(232,223,194,0.35);
+        touch-action: none;
+        display: none;
+      }
+      #joy-knob {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 3.2rem;
+        height: 3.2rem;
+        margin: -1.6rem 0 0 -1.6rem;
+        border-radius: 50%;
+        background: rgba(232,223,194,0.5);
+        border: 2px solid rgba(232,223,194,0.6);
+        pointer-events: none;
+      }
+    </style>
   </head>
   <body>
     <!-- day: the day of December this was made for, 1 to 24. name: the title of that day. -->
-    <advent-badge day="1" name="Living fishtank"></advent-badge>
+    <advent-badge day="23" name="Seasonal Thing"></advent-badge>
     <main id="app"></main>
+    <div id="vignette"></div>
+    <button id="mute" type="button" aria-pressed="false" aria-label="Toggle sound">🔊</button>
+    <div id="intro">
+      <div class="card">
+        <h1>Seasonal Thing</h1>
+        <p>You noclipped out of reality. It is December, somewhere. The rooms are the same mono-yellow, forever — and somebody left the decorations up.</p>
+        <p class="dim" id="how">WASD to walk · mouse to look · Esc releases the mouse</p>
+        <p class="dim">No monsters. Nothing is chasing you. The lights hum.</p>
+        <button id="enter" type="button">Step inside</button>
+      </div>
+    </div>
   </body>
 </html>
