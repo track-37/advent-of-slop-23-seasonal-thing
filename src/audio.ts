@@ -3,8 +3,13 @@
 // No music, ever.
 // The Shepard stack: five octaves, low-heavy profile (loudest at 60 Hz,
 // slow steady fall-off upward), gaussian window sliding down one octave / 5 s.
+// The profile is steep at the top on purpose: normalisation keeps the total
+// level constant (no pulse), and a steep top is what keeps the stack's upper
+// tails from hovering as a constant overtone above the descending dominant.
 const SHEP_FREQS = [30, 60, 120, 240, 480];
-const SHEP_PROFILE = [0.85, 1, 0.7, 0.5, 0.35];
+const SHEP_PROFILE = [0.85, 1, 0.6, 0.35, 0.18];
+const SHEP_SIGMA = 1.0;
+const SHEP_PEAK = 0.32;
 
 export class Sound {
   private ctx: AudioContext | null = null;
@@ -55,7 +60,7 @@ export class Sound {
     o1.connect(g1).connect(lp);
     o1.start();
 
-    for (const [f, g] of [[240, 0.16], [360, 0.07], [480, 0.035]] as const) {
+    for (const [f, g] of [[240, 0.05], [360, 0.025], [480, 0.012]] as const) {
       const o = ctx.createOscillator();
       o.type = 'sine';
       o.frequency.value = f;
@@ -134,7 +139,7 @@ export class Sound {
     for (let k = 0; k < SHEP_FREQS.length; k++) {
       let d = k - c;
       d -= SHEP_FREQS.length * Math.round(d / SHEP_FREQS.length);
-      const a = SHEP_PROFILE[k]! * Math.exp(-(d * d) / (2 * 1.3 * 1.3));
+      const a = SHEP_PROFILE[k]! * Math.exp(-(d * d) / (2 * SHEP_SIGMA * SHEP_SIGMA));
       amps.push(a);
       sum += a;
     }
@@ -142,7 +147,7 @@ export class Sound {
       const g = this.shepardGains[k];
       const a = amps[k];
       if (g !== undefined && a !== undefined && sum > 0) {
-        g.gain.value = 0.26 * (a / sum);
+        g.gain.value = SHEP_PEAK * (a / sum);
       }
     }
   }
