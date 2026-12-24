@@ -160,7 +160,13 @@ end of that hole, doorways at each level's open end.
   corners so the outer quadrant between perpendicular boxes is never
   see-through.
 - **Light**: one fixture over each rendered shaft landing, so the flight is
-  lit from its own end.
+  lit from its own end. Walls and fixtures build for **three levels**
+  (P−1, P, P+1) across the whole window — the "bubble" is vertical too — so
+  both floors of a shaft read as enclosed rooms at the same time and no
+  doorway opens onto missing walls. Decor (fixtures, strings, presents,
+  trees) is suppressed over the *arriving* shaft's floor hole: that hole
+  belongs to the level-below shaft, which the current level's chunk data
+  does not know about.
 
 ## Performance on low-end devices
 
