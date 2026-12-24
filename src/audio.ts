@@ -1,15 +1,15 @@
 // All-synth WebAudio: the fluorescent hum-buzz, carpet footsteps, and
 // occasional distant mechanical clanks (the building is alive, nobody is).
 // No music, ever.
-// The Shepard stack: five octaves, low-heavy profile (loudest at 60 Hz,
-// slow steady fall-off upward), gaussian window sliding down one octave / 5 s.
-// The profile is steep at the top on purpose: normalisation keeps the total
-// level constant (no pulse), and a steep top is what keeps the stack's upper
-// tails from hovering as a constant overtone above the descending dominant.
+// The Shepard stack: five octaves under a sliding gaussian window (sigma 0.75
+// octaves - narrow enough that one or two voices dominate at a time, so the
+// pitch reads as a single falling tone instead of a broad chord). The static
+// profile is a GENTLE tilt only: an asymmetric profile pins the perceived
+// centroid mid-stack and the descent stalls (see shepard-diagnosis.png).
 const SHEP_FREQS = [30, 60, 120, 240, 480];
-const SHEP_PROFILE = [0.85, 1, 0.6, 0.35, 0.18];
-const SHEP_SIGMA = 1.0;
-const SHEP_PEAK = 0.32;
+const SHEP_PROFILE = [0.95, 1, 0.95, 0.85, 0.75];
+const SHEP_SIGMA = 0.75;
+const SHEP_PEAK = 0.9;
 
 export class Sound {
   private ctx: AudioContext | null = null;
@@ -56,7 +56,10 @@ export class Sound {
     o1.type = 'sawtooth';
     o1.frequency.value = 120;
     const g1 = ctx.createGain();
-    g1.gain.value = 0.5;
+    // Ballast deliberately quiet: the descending stack must stay the loudest
+    // tonal element, or the ear anchors on the constant buzz and the glide
+    // reads as monotone.
+    g1.gain.value = 0.15;
     o1.connect(g1).connect(lp);
     o1.start();
 
