@@ -240,13 +240,13 @@ export class World {
 
     // An occasional tree: the far room with decorations nobody took down.
     let tree: TreeSpec | null = null;
-    if (rng() < 0.06) {
+    if (rng() < 0.12) {
       const tx = (ox + Math.floor(rng() * CHUNK) + 0.5) * CELL;
       const tz = (oz + Math.floor(rng() * CHUNK) + 0.5) * CELL;
       const bulbs: TreeBulb[] = [];
       for (let i = 0; i < 64; i++) {
         const y = 0.55 + rng() * 1.75;
-        const r = Math.max(0.06, coneRadius(y)) * 1.02;
+        const r = Math.max(0.06, coneRadius(y)) * 0.85;
         const a = rng() * Math.PI * 2;
         bulbs.push({
           x: tx + Math.cos(a) * r, y, z: tz + Math.sin(a) * r,

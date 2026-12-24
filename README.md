@@ -95,10 +95,17 @@ glass with clearcoat + alpha instead of the multi-pass transmission pass —
 the transmission pass re-renders the scene every frame and this game has to
 run on low-end phones.
 
-- **Tree**: cones displaced by radial noise (jagged silhouette, not smooth
-  primitives), a painted needle texture (map + Sobel normal + roughness),
-  ~620 alpha-tested needle sprig cards per tree breaking the outline, bark
-  trunk, metal star.
+- **Tree** (round 15 rework): branch structure, not stacked cones — seven
+  tiers of tapered limb cones radiating from the trunk with droop, alpha-tested
+  needle sprig cards laid *along each limb* (stems aligned with the branch
+  direction), upward tip foliage at the apex, a thin dark inner cone for depth
+  shadow, bark trunk, metal star. Spawn rate 6% -> 12% of rooms. Research:
+  80 Level / Ben Keeling foliage talks — big trees need branch geometry with
+  cards attached along the branches; shell cones plus scattered cards read as
+  a starfish.
+- **Bulbs** (round 14): each bulb is a tiny bright filament speck (over-1
+  colour so ACES rolls it off) inside a clear coloured glass case
+  (opacity 0.32, clearcoat 0.4, depthWrite false, renderOrder after the core).
 - **Ornaments**: `MeshPhysicalMaterial` glass — roughness 0.04, clearcoat 1,
   opacity 0.5, `envMapIntensity` 3.5, ior 1.5 — with metal caps; per-instance
   colours.
@@ -159,7 +166,7 @@ into the hum). No assets, no network calls, no runtime dependencies beyond
 three.js.
 
 Tokens (session `ses_d5ed91154ffe1m5fMnZ4Hd5w9q`, as of the final push):
-5,695,421 in / 84,180 out / 88,937 reasoning / 19,044,769 cache-read.
+14,272,359 in / 158,623 out / 179,055 reasoning / 59,086,488 cache-read.
 
 ## Sources
 

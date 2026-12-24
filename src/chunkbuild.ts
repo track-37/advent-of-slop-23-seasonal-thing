@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  CELL, CHUNK, WALL_H, WALL_T, PILLAR, coneRadius, hash2, type ChunkData, type FixtureSpec, type World,
+  CELL, CHUNK, WALL_H, WALL_T, PILLAR, hash2, type ChunkData, type FixtureSpec, type World,
 } from './world';
 
 export interface Fixture {
@@ -127,7 +127,7 @@ export function buildActiveWorld(
   mats: {
     wall: THREE.Material; floor: THREE.Material; ceil: THREE.Material;
     frame: THREE.Material; panel: THREE.Material; bulbGlass: THREE.Material; bulbCore: THREE.Material;
-    needle: THREE.Material; sprig: THREE.Material; paper: THREE.Material; ribbon: THREE.Material;
+    needleCore: THREE.Material; sprig: THREE.Material; paper: THREE.Material; ribbon: THREE.Material;
     cord: THREE.Material; socket: THREE.Material; plastic: THREE.Material; glass: THREE.Material;
     bark: THREE.Material; star: THREE.Material;
   },
@@ -410,7 +410,7 @@ export function buildActiveWorld(
 
   // --- Trees: displaced needle cones, sprig cards, glass ornaments, caps,
   // bark trunk, metal star.
-  const coneParts: THREE.BufferGeometry[] = [];
+  const coreParts: THREE.BufferGeometry[] = [];
   const trunkParts: THREE.BufferGeometry[] = [];
   const starParts: THREE.BufferGeometry[] = [];
   const sprigMats: THREE.Matrix4[] = [];
@@ -430,44 +430,101 @@ export function buildActiveWorld(
     const trunk = new THREE.CylinderGeometry(0.07, 0.1, 0.5, 10);
     trunk.translate(t.x, 0.25, t.z);
     trunkParts.push(trunk);
-    const tiers: Array<[number, number, number]> = [
-      [0.78, 0.95, 0.85], [0.58, 0.85, 1.45], [0.4, 0.75, 2.0],
+
+    // Thin dark inner cone: depth shadow between the branch whorls, thin
+    // enough that no smooth face pokes through the foliage.
+    const coreTiers: Array<[number, number, number]> = [
+      [0.22, 1.5, 1.1], [0.13, 1.2, 1.8],
     ];
-    for (const [r, h, y] of tiers) {
-      const g = new THREE.ConeGeometry(r, h, 24, 6);
-      // Jagged silhouette: radial noise per ring so it is not a smooth cone.
-      const pos = g.attributes.position;
-      if (pos !== undefined) {
-        for (let i = 0; i < pos.count; i++) {
-          const x = pos.getX(i);
-          const yy = pos.getY(i);
-          const z = pos.getZ(i);
-          const rr = Math.hypot(x, z);
-          if (rr < 1e-5) continue;
-          const ang = Math.atan2(z, x);
-          const k = 1 + 0.09 * Math.sin(ang * 7 + yy * 4)
-            + 0.06 * Math.sin(ang * 13 - yy * 6)
-            + 0.04 * Math.sin(ang * 23 + yy * 9);
-          pos.setX(i, x * k);
-          pos.setZ(i, z * k);
-        }
-        g.computeVertexNormals();
-      }
+    for (const [r, h, y] of coreTiers) {
+      const g = new THREE.ConeGeometry(r, h, 12, 3);
       g.translate(t.x, y, t.z);
-      coneParts.push(g);
+      coreParts.push(g);
     }
-    // Needle sprig cards breaking the silhouette.
-    for (let i = 0; i < 620; i++) {
-      const y = 0.45 + rng() * 1.85;
-      const r = Math.max(0.05, coneRadius(y)) * (0.72 + rng() * 0.4);
+
+    // Branches: tapered limbs radiating from the trunk, sprig cards laid
+    // along each limb - foliage follows the branch structure, not a shell.
+    const upV = new THREE.Vector3(0, 1, 0);
+    const dir = new THREE.Vector3();
+    const base = new THREE.Vector3();
+    const tiers: Array<[number, number]> = [
+      [0.6, 0.6], [0.85, 0.57], [1.05, 0.53], [1.3, 0.44],
+      [1.5, 0.35], [1.7, 0.3], [1.9, 0.24],
+    ];
+    for (const [y, r] of tiers) {
+      const n = Math.max(6, Math.round(8 + r * 14));
+      for (let b = 0; b < n; b++) {
+        const a = (b / n) * Math.PI * 2 + rng() * 0.6;
+        const droop = 0.18 + rng() * 0.4;
+        const L = r * (0.9 + rng() * 0.55);
+        dir.set(Math.cos(a) * Math.cos(droop), -Math.sin(droop), Math.sin(a) * Math.cos(droop));
+        base.set(
+          t.x + Math.cos(a) * 0.05,
+          y + (rng() - 0.5) * 0.1,
+          t.z + Math.sin(a) * 0.05,
+        );
+        const limb = new THREE.ConeGeometry(0.024 + rng() * 0.012, L, 5);
+        limb.applyQuaternion(qId.setFromUnitVectors(upV, dir));
+        limb.translate(
+          base.x + dir.x * L * 0.5,
+          base.y + dir.y * L * 0.5,
+          base.z + dir.z * L * 0.5,
+        );
+        trunkParts.push(limb);
+        // Sprigs along the limb, stems aligned with the branch direction.
+        const ns = 10 + Math.floor(rng() * 6);
+        const yaw = Math.atan2(dir.x, dir.z);
+        for (let s = 0; s < ns; s++) {
+          const u = 0.2 + (0.8 * s) / ns + rng() * 0.06;
+          sprigE.set(
+            Math.PI / 2 + droop + (rng() - 0.5) * 0.6,
+            yaw + (rng() - 0.5) * 1.1,
+            (rng() - 0.5) * 0.9,
+            'YXZ',
+          );
+          sprigQ.setFromEuler(sprigE);
+          const m = new THREE.Matrix4();
+          const sc = 0.6 + rng() * 0.5;
+          m.compose(
+            v1.set(base.x + dir.x * L * u, base.y + dir.y * L * u, base.z + dir.z * L * u),
+            sprigQ,
+            v2.set(sc, sc, sc),
+          );
+          sprigMats.push(m);
+        }
+        // Drooping tip cluster.
+        for (let s = 0; s < 2; s++) {
+          sprigE.set(
+            Math.PI / 2 + droop + 0.5 + rng() * 0.4,
+            yaw + (rng() - 0.5) * 1.4,
+            (rng() - 0.5) * 1.0,
+            'YXZ',
+          );
+          sprigQ.setFromEuler(sprigE);
+          const m = new THREE.Matrix4();
+          const sc = 0.5 + rng() * 0.4;
+          m.compose(
+            v1.set(base.x + dir.x * L, base.y + dir.y * L - 0.03, base.z + dir.z * L),
+            sprigQ,
+            v2.set(sc, sc, sc),
+          );
+          sprigMats.push(m);
+        }
+      }
+    }
+    // Upward tip foliage so the apex is not bare.
+    for (let s = 0; s < 16; s++) {
       const a = rng() * Math.PI * 2;
-      sprigE.set(0.45 + rng() * 0.5, a, 0, 'YXZ');
+      const y = 1.9 + rng() * 0.5;
+      const r = 0.04 + Math.max(0, 2.4 - y) * 0.3;
+      sprigE.set(0.3 + rng() * 0.35, a, (rng() - 0.5) * 0.4, 'YXZ');
       sprigQ.setFromEuler(sprigE);
       const m = new THREE.Matrix4();
+      const sc = 0.55 + rng() * 0.4;
       m.compose(
         v1.set(t.x + Math.cos(a) * r, y, t.z + Math.sin(a) * r),
         sprigQ,
-        v2.set(0.5 + rng() * 0.5, 0.5 + rng() * 0.5, 0.5 + rng() * 0.5),
+        v2.set(sc, sc, sc),
       );
       sprigMats.push(m);
     }
@@ -490,12 +547,12 @@ export function buildActiveWorld(
     star.translate(t.x, 2.45, t.z);
     starParts.push(star);
   }
-  if (coneParts.length > 0) {
-    const merged = mergeGeometries(coneParts);
-    for (const g of coneParts) g.dispose();
+  if (coreParts.length > 0) {
+    const merged = mergeGeometries(coreParts);
+    for (const g of coreParts) g.dispose();
     if (merged !== null) {
       track(merged);
-      group.add(new THREE.Mesh(merged, mats.needle));
+      group.add(new THREE.Mesh(merged, mats.needleCore));
     }
   }
   if (trunkParts.length > 0) {
