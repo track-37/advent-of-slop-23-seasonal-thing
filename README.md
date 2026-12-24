@@ -159,6 +159,12 @@ end of that hole, doorways at each level's open end.
   and the perimeter wall boxes extend half a thickness past the footprint
   corners so the outer quadrant between perpendicular boxes is never
   see-through.
+- **Stairwells are nodes**: each shaft clears its space — its two-cell
+  footprint suppresses maze walls and pillars at every level its void
+  passes through, and its hole rects suppress decor (fixtures, strings,
+  presents, trees) at every level they cut, on both the arriving and the
+  departing side. Nothing from the surrounding building ever crosses a
+  stairwell.
 - **Light**: one fixture over each rendered shaft landing, so the flight is
   lit from its own end. Walls and fixtures build for **three levels**
   (P−1, P, P+1) across the whole window — the "bubble" is vertical too — so
