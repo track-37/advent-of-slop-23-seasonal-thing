@@ -363,6 +363,10 @@ requestAnimationFrame(frame);
     return out;
   },
   chunkKeys: (): string[] => [...world.chunks.keys()],
+  wallAt: (gx: number, gy: number, level: number): { v: number; h: number } => ({
+    v: world.wallV(gx, gy, level),
+    h: world.wallH(gx, gy, level),
+  }),
   heightDbg: (x: number, z: number, y: number): string => {
     const cur = Math.round(y / LEVEL_H);
     const colX = Math.floor(x / CELL / CHUNK);

@@ -366,10 +366,17 @@ export class World {
 
   // --- Wall queries (deterministic, chunk-cache backed) -------------------
 
-  /** Is this cell inside some shaft footprint at this level? */
+  /** Is this cell inside a shaft footprint at this level — either the shaft
+   *  departing from it or the one arriving into it? Must match the renderer's
+   *  voidMap exactly, or walls vanish visually but stay solid to the feet. */
   private shaftCell(x: number, y: number, level: number): boolean {
-    const c = this.chunks.get(this.key(Math.floor(x / CHUNK), Math.floor(y / CHUNK), level));
-    return c !== undefined && c.stair !== null && cellInShaft(c.stair, x, y);
+    const cx = Math.floor(x / CHUNK);
+    const cy = Math.floor(y / CHUNK);
+    for (const l of [level, level - 1]) {
+      const c = this.chunks.get(this.key(cx, cy, l));
+      if (c !== undefined && c.stair !== null && cellInShaft(c.stair, x, y)) return true;
+    }
+    return false;
   }
 
   /** Vertical wall line at global x=gx spanning cell row gy. */
