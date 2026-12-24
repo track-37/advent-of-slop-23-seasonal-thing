@@ -142,6 +142,7 @@ export class World {
 
   constructor() {
     this.ensure(0, 0, 0);
+    this.ensure(0, 0, -1);
     this.pickSpawn();
   }
 
@@ -150,11 +151,20 @@ export class World {
   }
 
   private pickSpawn(): void {
-    // A cell of chunk (0,0) with an open north side, so the first view is a room.
+    // A cell of chunk (0,0) with an open north side, so the first view is a
+    // room — and never inside a stair shaft footprint (the shaft on this
+    // level or the one arriving from below would surround the spawn).
+    const shaftAt = (x: number, y: number): boolean => {
+      for (const l of [0, -1]) {
+        const c = this.chunks.get(this.key(0, 0, l));
+        if (c !== undefined && c.stair !== null && cellInShaft(c.stair, x, y)) return true;
+      }
+      return false;
+    };
     let found = false;
     for (let y = 0; y < CHUNK && !found; y++) {
       for (let x = 0; x < CHUNK; x++) {
-        if (this.wallH(x, y, 0) === 0) {
+        if (this.wallH(x, y, 0) === 0 && !shaftAt(x, y)) {
           this.spawnX = x;
           this.spawnZ = y;
           found = true;

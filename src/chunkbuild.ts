@@ -327,14 +327,14 @@ function shaftGeos(
       wall(1, otherX, f.z0 - WALL_T / 2, f.z1 + WALL_T / 2, y);
       // Casing at the doorway: jambs + head.
       const casing = (cz: number): void => {
-        const g = new THREE.BoxGeometry(0.05, DOOR, 0.1);
+        const g = new THREE.BoxGeometry(0.16, DOOR, 0.1);
         setGeoColor(g, 0.8, 0.78, 0.74);
         g.translate(endX, ly + DOOR / 2, cz);
         trim.push(g);
       };
       casing(zc - door - 0.05);
       casing(zc + door + 0.05);
-      const head = new THREE.BoxGeometry(0.05, 0.1, door * 2 + 0.2);
+      const head = new THREE.BoxGeometry(0.16, 0.1, door * 2 + 0.2);
       setGeoColor(head, 0.8, 0.78, 0.74);
       head.translate(endX, ly + DOOR + 0.05, zc);
       trim.push(head);
@@ -352,14 +352,14 @@ function shaftGeos(
       const otherZ = upperEnd ? lowerEnd : upperEndZ;
       wall(0, otherZ, f.x0 - WALL_T / 2, f.x1 + WALL_T / 2, y);
       const casing = (cx: number): void => {
-        const g = new THREE.BoxGeometry(0.1, DOOR, 0.05);
+        const g = new THREE.BoxGeometry(0.1, DOOR, 0.16);
         setGeoColor(g, 0.8, 0.78, 0.74);
         g.translate(cx, ly + DOOR / 2, endZ);
         trim.push(g);
       };
       casing(xc - door - 0.05);
       casing(xc + door + 0.05);
-      const head = new THREE.BoxGeometry(door * 2 + 0.2, 0.1, 0.05);
+      const head = new THREE.BoxGeometry(door * 2 + 0.2, 0.1, 0.16);
       setGeoColor(head, 0.8, 0.78, 0.74);
       head.translate(xc, ly + DOOR + 0.05, endZ);
       trim.push(head);
@@ -503,10 +503,10 @@ export function buildActiveWorld(
       [0, col.below !== null && col.below.stair !== null ? stairHole(col.below.stair) : null, false],
       [-LEVEL_H, col.below2 !== null && col.below2.stair !== null ? stairHole(col.below2.stair) : null, false],
       // Ceiling of the level below (seen looking down the arriving hole) and
-      // floor of the level above (seen looking up the departing hole): without
-      // these two planes every hole showed through to the void beyond.
+      // floor of the level above: the floor-above plane's opening is where the
+      // DEPARTING flight steps off onto it, so its hole is this level's stair.
       [-SLAB, col.below !== null && col.below.stair !== null ? stairHole(col.below.stair) : null, true],
-      [LEVEL_H, col.above !== null && col.above.stair !== null ? stairHole(col.above.stair) : null, false],
+      [LEVEL_H, c.stair !== null ? stairHole(c.stair) : null, false],
       [WALL_H, c.stair !== null ? stairHole(c.stair) : null, true],
       [WALL_H + LEVEL_H, col.above !== null && col.above.stair !== null ? stairHole(col.above.stair) : null, true],
     ];
@@ -1037,6 +1037,33 @@ export function buildActiveWorld(
     if (col.below !== null && col.below.stair !== null) {
       shaftGeos(col.below.stair, P - 1, stepParts, shaftWallParts, curbParts, trimParts, garlandMats);
     }
+    // Slab-edge fascia around every rendered hole: without it the 0.28 m gap
+    // between a ceiling plane and the floor plane above is an open slot, and
+    // at mid-flight (eye above the 2.7 m shaft walls) you look straight
+    // through it into the neighbouring room's lights.
+    const fascia = (
+      h: { x0: number; z0: number; x1: number; z1: number },
+      l: number,
+    ): void => {
+      const y0 = l * LEVEL_H + WALL_H;
+      const cy = y0 + SLAB / 2;
+      const t = 0.06;
+      const parts: Array<[number, number, number, number, number, number]> = [
+        [h.x1 - h.x0 + 2 * t, SLAB, t, (h.x0 + h.x1) / 2, cy, h.z0 - t / 2],
+        [h.x1 - h.x0 + 2 * t, SLAB, t, (h.x0 + h.x1) / 2, cy, h.z1 + t / 2],
+        [t, SLAB, h.z1 - h.z0, h.x0 - t / 2, cy, (h.z0 + h.z1) / 2],
+        [t, SLAB, h.z1 - h.z0, h.x1 + t / 2, cy, (h.z0 + h.z1) / 2],
+      ];
+      for (const [ax, ay, az, px, py, pz] of parts) {
+        const g = new THREE.BoxGeometry(ax, ay, az);
+        tinted(g, 0.95);
+        g.translate(px, py, pz);
+        shaftWallParts.push(g);
+      }
+    };
+    if (col.below2 !== null && col.below2.stair !== null) fascia(stairHole(col.below2.stair), P - 2);
+    if (col.below !== null && col.below.stair !== null) fascia(stairHole(col.below.stair), P - 1);
+    if (col.cur.stair !== null) fascia(stairHole(col.cur.stair), P);
   }
   if (stepParts.length > 0) {
     const merged = mergeGeometries(stepParts);

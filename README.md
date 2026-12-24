@@ -151,8 +151,11 @@ end of that hole, doorways at each level's open end.
   the active window; the cache holds four levels per column and six slab
   planes per column (this floor, the floor below, the ceiling of the level
   below, the floor of the level above, this ceiling, the ceiling above, each
-  with its own hole) or every hole shows void or a floating fixture beyond
-  it. Doorways are climb-direction aware (the open end flips with `dir`),
+  with its own hole — the floor-above plane's opening is where the
+  departing flight steps off) plus a slab-edge fascia around every hole, or
+  every hole shows void or a floating fixture beyond it, and at mid-flight
+  (eye above the 2.7 m shaft walls) you look through the 0.28 m slot between
+  ceiling and floor planes into the neighbouring room's lights. Doorways are climb-direction aware (the open end flips with `dir`),
   and the perimeter wall boxes extend half a thickness past the footprint
   corners so the outer quadrant between perpendicular boxes is never
   see-through.
