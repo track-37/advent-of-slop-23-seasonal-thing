@@ -3,7 +3,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  CELL, CHUNK, WALL_H, WALL_T, PILLAR, hash2, type ChunkData, type FixtureSpec, type World,
+  CELL, CHUNK, WALL_H, WALL_T, PILLAR, LEVEL_H, STAIR_LANDING, STAIR_RUN, STAIR_WIDTH,
+  STAIR_STEPS, hash2, stairFootprint, stairHole,
+  type ChunkData, type FixtureSpec, type StairSpec, type World,
 } from './world';
 
 export interface Fixture {
@@ -14,6 +16,7 @@ export interface Fixture {
 
 export interface BuiltWorld {
   group: THREE.Group;
+  level: number;
   fixtures: Fixture[];
   panelMesh: THREE.InstancedMesh;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -121,23 +124,164 @@ function wallBox(len: number, axis: 0 | 1, c: number, a: number, b: number): THR
   return g;
 }
 
+export interface ColData {
+  cur: ChunkData;
+  below: ChunkData | null;
+}
+
+/** One subdivided horizontal plane over a world rect at height y. */
+function rectPlane(
+  x0: number, z0: number, x1: number, z1: number, y: number, flip: boolean,
+): THREE.BufferGeometry {
+  const w = x1 - x0;
+  const d = z1 - z0;
+  const g = new THREE.PlaneGeometry(
+    w, d,
+    Math.max(2, Math.round(w / 1.4)),
+    Math.max(2, Math.round(d / 1.4)),
+  );
+  g.rotateX(flip ? Math.PI / 2 : -Math.PI / 2);
+  g.translate((x0 + x1) / 2, y, (z0 + z1) / 2);
+  return g;
+}
+
+/** Split a chunk rect into up to four planes around an optional hole. */
+function slabRects(
+  x0: number, z0: number, size: number, y: number, flip: boolean,
+  hole: { x0: number; z0: number; x1: number; z1: number } | null,
+): THREE.BufferGeometry[] {
+  const x1 = x0 + size;
+  const z1 = z0 + size;
+  if (hole === null || hole.x1 <= x0 || hole.x0 >= x1 || hole.z1 <= z0 || hole.z0 >= z1) {
+    return [rectPlane(x0, z0, x1, z1, y, flip)];
+  }
+  const hx0 = Math.max(x0, hole.x0);
+  const hx1 = Math.min(x1, hole.x1);
+  const hz0 = Math.max(z0, hole.z0);
+  const hz1 = Math.min(z1, hole.z1);
+  const out: THREE.BufferGeometry[] = [];
+  if (hx0 > x0) out.push(rectPlane(x0, z0, hx0, z1, y, flip));
+  if (hx1 < x1) out.push(rectPlane(hx1, z0, x1, z1, y, flip));
+  if (hz0 > z0) out.push(rectPlane(hx0, z0, hx1, hz0, y, flip));
+  if (hz1 < z1) out.push(rectPlane(hx0, hz1, hx1, z1, y, flip));
+  return out;
+}
+
+/** Geometry for one shaft at level l: step mass, perimeter walls at both
+ *  levels (doorway at each level's open end), curb across the far end of the
+ *  upper hole. Absolute world coords. */
+function shaftGeos(
+  s: StairSpec,
+  l: number,
+  steps: THREE.BufferGeometry[],
+  walls: THREE.BufferGeometry[],
+  curbs: THREE.BufferGeometry[],
+): void {
+  const f = stairFootprint(s);
+  const y0 = l * LEVEL_H;
+  const riser = LEVEL_H / STAIR_STEPS;
+  const tread = STAIR_RUN / STAIR_STEPS;
+  const zc = (f.z0 + f.z1) / 2;
+  const xc = (f.x0 + f.x1) / 2;
+  for (let i = 0; i < STAIR_STEPS; i++) {
+    const a0 = STAIR_LANDING + i * tread;
+    const h = (i + 1) * riser;
+    const g = new THREE.BoxGeometry(
+      s.axis === 0 ? tread : STAIR_WIDTH,
+      h,
+      s.axis === 0 ? STAIR_WIDTH : tread,
+    );
+    const mid = s.dir === 1 ? a0 + tread / 2 : -(a0 + tread / 2);
+    if (s.axis === 0) g.translate(s.dir === 1 ? f.x0 + mid : f.x1 - mid, y0 + h / 2, zc);
+    else g.translate(xc, y0 + h / 2, s.dir === 1 ? f.z0 + mid : f.z1 - mid);
+    steps.push(g);
+  }
+  const wall = (axis: 0 | 1, c: number, a: number, b: number, y: number): void => {
+    const g = new THREE.BoxGeometry(
+      axis === 0 ? b - a : WALL_T,
+      WALL_H,
+      axis === 0 ? WALL_T : b - a,
+    );
+    tinted(g, 0.92 + Math.random() * 0.14);
+    if (axis === 0) g.translate((a + b) / 2, y, c);
+    else g.translate(c, y, (a + b) / 2);
+    walls.push(g);
+  };
+  const door = 0.7;
+  const lower = s.dir === 1 ? f.x0 : f.x1;
+  const upper = s.dir === 1 ? f.x1 : f.x0;
+  const lowerZ = s.dir === 1 ? f.z0 : f.z1;
+  const upperZ = s.dir === 1 ? f.z1 : f.z0;
+  for (const [ly, upperEnd] of [[y0, false], [y0 + LEVEL_H, true]] as Array<[number, boolean]>) {
+    const y = ly + WALL_H / 2;
+    if (s.axis === 0) {
+      wall(0, f.z0, f.x0, f.x1, y);
+      wall(0, f.z1, f.x0, f.x1, y);
+      if (upperEnd) wall(1, lower, f.z0, f.z1, y);
+      else {
+        wall(1, lower, f.z0, zc - door, y);
+        wall(1, lower, zc + door, f.z1, y);
+      }
+      if (upperEnd) {
+        wall(1, upper, f.z0, zc - door, y);
+        wall(1, upper, zc + door, f.z1, y);
+      } else wall(1, upper, f.z0, f.z1, y);
+    } else {
+      wall(1, f.x0, f.z0, f.z1, y);
+      wall(1, f.x1, f.z0, f.z1, y);
+      if (upperEnd) wall(0, lowerZ, f.x0, f.x1, y);
+      else {
+        wall(0, lowerZ, f.x0, xc - door, y);
+        wall(0, lowerZ, xc + door, f.x1, y);
+      }
+      if (upperEnd) {
+        wall(0, upperZ, f.x0, xc - door, y);
+        wall(0, upperZ, xc + door, f.x1, y);
+      } else wall(0, upperZ, f.x0, f.x1, y);
+    }
+  }
+  // Curb across the far end of the upper hole (the landing end is solid slab).
+  const cy = y0 + LEVEL_H + 0.225;
+  if (s.axis === 0) {
+    const cx = s.dir === 1 ? f.x0 + STAIR_LANDING : f.x1 - STAIR_LANDING;
+    const g = new THREE.BoxGeometry(0.12, 0.45, STAIR_WIDTH + 2 * WALL_T);
+    setGeoColor(g, 0.8, 0.78, 0.74);
+    g.translate(cx, cy, zc);
+    curbs.push(g);
+  } else {
+    const cz = s.dir === 1 ? f.z0 + STAIR_LANDING : f.z1 - STAIR_LANDING;
+    const g = new THREE.BoxGeometry(STAIR_WIDTH + 2 * WALL_T, 0.45, 0.12);
+    setGeoColor(g, 0.8, 0.78, 0.74);
+    g.translate(xc, cy, cz);
+    curbs.push(g);
+  }
+}
+
 export function buildActiveWorld(
   world: World,
-  chunks: ChunkData[],
+  cols: ColData[],
   mats: {
     wall: THREE.Material; floor: THREE.Material; ceil: THREE.Material;
     frame: THREE.Material; panel: THREE.Material; bulbGlass: THREE.Material; bulbCore: THREE.Material;
     needleCore: THREE.Material; sprig: THREE.Material; paper: THREE.Material; ribbon: THREE.Material;
     cord: THREE.Material; socket: THREE.Material; plastic: THREE.Material; glass: THREE.Material;
-    bark: THREE.Material; star: THREE.Material; hook: THREE.Material;
+    bark: THREE.Material; star: THREE.Material; hook: THREE.Material; stair: THREE.Material;
   },
 ): BuiltWorld {
+  const chunks = cols.map((c) => c.cur);
+  const P = cols.length === 0 ? 0 : cols[0]!.cur.level;
   const group = new THREE.Group();
   const disposables: THREE.BufferGeometry[] = [];
   const track = <T extends THREE.BufferGeometry>(g: T): T => {
     disposables.push(g);
     return g;
   };
+  // Everything at the player's level lives in `lvl` (offset by P*LEVEL_H);
+  // shaft geometry is baked in absolute world coords and goes straight to
+  // `group`.
+  const lvl = new THREE.Group();
+  lvl.position.y = P * LEVEL_H;
+  group.add(lvl);
 
   let minX = Infinity;
   let maxX = -Infinity;
@@ -172,12 +316,12 @@ export function buildActiveWorld(
     // Boundary lines owned by this chunk (west and north), so neighbours
     // never double-build the same line.
     for (let ly = 0; ly < CHUNK; ly++) {
-      if (world.wallV(ox, oz + ly) === 1) {
+      if (world.wallV(ox, oz + ly, P) === 1) {
         wallParts.push(wallBox(CELL, 0, ox * CELL, (oz + ly) * CELL, (oz + ly + 1) * CELL));
       }
     }
     for (let lx = 0; lx < CHUNK; lx++) {
-      if (world.wallH(ox + lx, oz) === 1) {
+      if (world.wallH(ox + lx, oz, P) === 1) {
         wallParts.push(wallBox(CELL, 1, oz * CELL, (ox + lx) * CELL, (ox + lx + 1) * CELL));
       }
     }
@@ -195,7 +339,7 @@ export function buildActiveWorld(
   const wallGeo = mergeGeometries(wallParts);
   if (wallGeo !== null) {
     track(wallGeo);
-    group.add(new THREE.Mesh(wallGeo, mats.wall));
+    lvl.add(new THREE.Mesh(wallGeo, mats.wall));
   }
   for (const p of wallParts) p.dispose();
 
@@ -205,7 +349,6 @@ export function buildActiveWorld(
   // so nothing repeats like a stain tile would).
   const floorParts: THREE.BufferGeometry[] = [];
   const ceilParts: THREE.BufferGeometry[] = [];
-  const SEG = 24;
   // Global salts: the stain field is one continuous world-space noise, so it
   // never repeats and never seams at a chunk border (the layout still changes
   // per epoch; the damp patches are part of the building itself).
@@ -216,34 +359,55 @@ export function buildActiveWorld(
     const x0 = c.cx * CHUNK * CELL;
     const z0 = c.cy * CHUNK * CELL;
 
-    const fg = new THREE.PlaneGeometry(size, size, SEG, SEG);
-    fg.rotateX(-Math.PI / 2);
-    fg.translate(x0 + size / 2, 0, z0 + size / 2);
-    stainColors(fg, SALT_FLOOR, 2.0, 0.35, 3.5);
-    floorParts.push(fg);
-
-    const cg = new THREE.PlaneGeometry(size, size, SEG, SEG);
-    cg.rotateX(Math.PI / 2);
-    cg.translate(x0 + size / 2, WALL_H, z0 + size / 2);
-    stainColors(cg, SALT_CEIL, 1.2, 0.28, 2.6);
-    ceilParts.push(cg);
+    // The floor carries the hole where the shaft below arrives; the ceiling
+    // carries the hole where this level's shaft departs.
+    const col = cols.find((cc) => cc.cur === c);
+    const below = col === undefined ? null : col.below;
+    const floorHole = below !== null && below.stair !== null ? stairHole(below.stair) : null;
+    for (const g of slabRects(x0, z0, size, 0, false, floorHole)) {
+      stainColors(g, SALT_FLOOR, 2.0, 0.35, 3.5);
+      floorParts.push(g);
+    }
+    const ceilHole = c.stair !== null ? stairHole(c.stair) : null;
+    for (const g of slabRects(x0, z0, size, WALL_H, true, ceilHole)) {
+      stainColors(g, SALT_CEIL, 1.2, 0.28, 2.6);
+      ceilParts.push(g);
+    }
   }
   const floorGeo = mergeGeometries(floorParts);
   if (floorGeo !== null) {
     track(floorGeo);
-    group.add(new THREE.Mesh(floorGeo, mats.floor));
+    lvl.add(new THREE.Mesh(floorGeo, mats.floor));
   }
   for (const p of floorParts) p.dispose();
   const ceilGeo = mergeGeometries(ceilParts);
   if (ceilGeo !== null) {
     track(ceilGeo);
-    group.add(new THREE.Mesh(ceilGeo, mats.ceil));
+    lvl.add(new THREE.Mesh(ceilGeo, mats.ceil));
   }
   for (const p of ceilParts) p.dispose();
 
   // --- Fluorescent fixtures: instanced frames + panels.
   const specs: FixtureSpec[] = [];
   for (const c of chunks) specs.push(...c.fixtures);
+  // One fixture over each shaft landing that this level renders: the bottom
+  // landing of a departing shaft, and the top landing of an arriving one, so
+  // the flight is lit from its own end instead of being a dark slot.
+  for (const col of cols) {
+    const add = (s: StairSpec, top: boolean): void => {
+      const f = stairFootprint(s);
+      const zc = (f.z0 + f.z1) / 2;
+      const xc = (f.x0 + f.x1) / 2;
+      const up = s.dir === 1;
+      specs.push({
+        x: s.axis === 0 ? (up ? (top ? f.x1 - 0.5 : f.x0 + 0.5) : (top ? f.x0 + 0.5 : f.x1 - 0.5)) : xc,
+        z: s.axis === 0 ? zc : (up ? (top ? f.z1 - 0.5 : f.z0 + 0.5) : (top ? f.z0 + 0.5 : f.z1 - 0.5)),
+        lit: true, flicker: false, dying: false, phase: 0, alongX: s.axis === 0,
+      });
+    };
+    if (col.cur.stair !== null) add(col.cur.stair, false);
+    if (col.below !== null && col.below.stair !== null) add(col.below.stair, true);
+  }
   const frameGeo = track(new THREE.BoxGeometry(1.26, 0.07, 0.66));
   const panelGeo = track(new THREE.PlaneGeometry(1.2, 0.6));
   panelGeo.rotateX(Math.PI / 2);
@@ -263,7 +427,7 @@ export function buildActiveWorld(
   frames.instanceMatrix.needsUpdate = true;
   panels.instanceMatrix.needsUpdate = true;
   if (panels.instanceColor !== null) panels.instanceColor.needsUpdate = true;
-  group.add(frames, panels);
+  lvl.add(frames, panels);
 
   // --- String lights: rubber cord tubes, sockets at every bulb, bulbs.
   const bulbPos: THREE.Vector3[] = [];
@@ -329,7 +493,7 @@ export function buildActiveWorld(
     for (const g of cordParts) g.dispose();
     if (merged !== null) {
       track(merged);
-      group.add(new THREE.Mesh(merged, mats.cord));
+      lvl.add(new THREE.Mesh(merged, mats.cord));
     }
   }
   if (socketMats.length > 0) {
@@ -337,7 +501,7 @@ export function buildActiveWorld(
     const sockets = new THREE.InstancedMesh(sg, mats.socket, socketMats.length);
     socketMats.forEach((m, i) => sockets.setMatrixAt(i, m));
     sockets.instanceMatrix.needsUpdate = true;
-    group.add(sockets);
+    lvl.add(sockets);
   }
   if (hookPts.length > 0) {
     // Zinc-plated screw-in ceiling hook: flange, shank, up-opening U loop;
@@ -370,7 +534,7 @@ export function buildActiveWorld(
       });
       hooks.instanceMatrix.needsUpdate = true;
       knots.instanceMatrix.needsUpdate = true;
-      group.add(hooks, knots);
+      lvl.add(hooks, knots);
     }
   }
   const bulbGeo = track(new THREE.SphereGeometry(0.035, 7, 5));
@@ -390,7 +554,7 @@ export function buildActiveWorld(
   // so the speck shows through the glass).
   cores.renderOrder = 0;
   bulbs.renderOrder = 2;
-  group.add(cores, bulbs);
+  lvl.add(cores, bulbs);
 
   // --- Presents: printed paper (atlas UVs, tinted per box) + satin ribbon.
   const paperParts: THREE.BufferGeometry[] = [];
@@ -436,7 +600,7 @@ export function buildActiveWorld(
     for (const g of paperParts) g.dispose();
     if (merged !== null) {
       track(merged);
-      group.add(new THREE.Mesh(merged, mats.paper));
+      lvl.add(new THREE.Mesh(merged, mats.paper));
     }
   }
   if (ribbonParts.length > 0) {
@@ -444,7 +608,7 @@ export function buildActiveWorld(
     for (const g of ribbonParts) g.dispose();
     if (merged !== null) {
       track(merged);
-      group.add(new THREE.Mesh(merged, mats.ribbon));
+      lvl.add(new THREE.Mesh(merged, mats.ribbon));
     }
   }
 
@@ -592,7 +756,7 @@ export function buildActiveWorld(
     for (const g of coreParts) g.dispose();
     if (merged !== null) {
       track(merged);
-      group.add(new THREE.Mesh(merged, mats.needleCore));
+      lvl.add(new THREE.Mesh(merged, mats.needleCore));
     }
   }
   if (trunkParts.length > 0) {
@@ -600,7 +764,7 @@ export function buildActiveWorld(
     for (const g of trunkParts) g.dispose();
     if (merged !== null) {
       track(merged);
-      group.add(new THREE.Mesh(merged, mats.bark));
+      lvl.add(new THREE.Mesh(merged, mats.bark));
     }
   }
   if (starParts.length > 0) {
@@ -608,7 +772,7 @@ export function buildActiveWorld(
     for (const g of starParts) g.dispose();
     if (merged !== null) {
       track(merged);
-      group.add(new THREE.Mesh(merged, mats.star));
+      lvl.add(new THREE.Mesh(merged, mats.star));
     }
   }
   if (sprigMats.length > 0) {
@@ -623,7 +787,7 @@ export function buildActiveWorld(
       const sprigs = new THREE.InstancedMesh(sg, mats.sprig, sprigMats.length);
       sprigMats.forEach((m, i) => sprigs.setMatrixAt(i, m));
       sprigs.instanceMatrix.needsUpdate = true;
-      group.add(sprigs);
+      lvl.add(sprigs);
     }
   }
   if (ornMats.length > 0) {
@@ -635,12 +799,12 @@ export function buildActiveWorld(
     });
     orn.instanceMatrix.needsUpdate = true;
     if (orn.instanceColor !== null) orn.instanceColor.needsUpdate = true;
-    group.add(orn);
+    lvl.add(orn);
     const cg = track(new THREE.CylinderGeometry(0.013, 0.017, 0.026, 6));
     const caps = new THREE.InstancedMesh(cg, mats.socket, capMats.length);
     capMats.forEach((m, i) => caps.setMatrixAt(i, m));
     caps.instanceMatrix.needsUpdate = true;
-    group.add(caps);
+    lvl.add(caps);
   }
 
   // --- Wall outlets: ivory plate, dark slots, screws, on real wall faces.
@@ -662,13 +826,13 @@ export function buildActiveWorld(
         let nz = 0;
         if (vertical) {
           // west edge of this cell
-          if (world.wallV(gx, gy) !== 1) continue;
+          if (world.wallV(gx, gy, P) !== 1) continue;
           wx = gx * CELL;
           wz = (gy + 0.5) * CELL;
           nx = 1;
         } else {
           // north edge of this cell
-          if (world.wallH(gx, gy) !== 1) continue;
+          if (world.wallH(gx, gy, P) !== 1) continue;
           wz = gy * CELL;
           wx = (gx + 0.5) * CELL;
           nz = 1;
@@ -711,6 +875,41 @@ export function buildActiveWorld(
     for (const g of outletParts) g.dispose();
     if (merged !== null) {
       track(merged);
+      lvl.add(new THREE.Mesh(merged, mats.plastic));
+    }
+  }
+
+  // --- Stair shafts (absolute coords): steps, perimeter walls, curbs.
+  const stepParts: THREE.BufferGeometry[] = [];
+  const shaftWallParts: THREE.BufferGeometry[] = [];
+  const curbParts: THREE.BufferGeometry[] = [];
+  for (const col of cols) {
+    if (col.cur.stair !== null) shaftGeos(col.cur.stair, P, stepParts, shaftWallParts, curbParts);
+    if (col.below !== null && col.below.stair !== null) {
+      shaftGeos(col.below.stair, P - 1, stepParts, shaftWallParts, curbParts);
+    }
+  }
+  if (stepParts.length > 0) {
+    const merged = mergeGeometries(stepParts);
+    for (const g of stepParts) g.dispose();
+    if (merged !== null) {
+      track(merged);
+      group.add(new THREE.Mesh(merged, mats.stair));
+    }
+  }
+  if (shaftWallParts.length > 0) {
+    const merged = mergeGeometries(shaftWallParts);
+    for (const g of shaftWallParts) g.dispose();
+    if (merged !== null) {
+      track(merged);
+      group.add(new THREE.Mesh(merged, mats.wall));
+    }
+  }
+  if (curbParts.length > 0) {
+    const merged = mergeGeometries(curbParts);
+    for (const g of curbParts) g.dispose();
+    if (merged !== null) {
+      track(merged);
       group.add(new THREE.Mesh(merged, mats.plastic));
     }
   }
@@ -721,6 +920,7 @@ export function buildActiveWorld(
 
   return {
     group,
+    level: P,
     fixtures,
     panelMesh: panels,
     bounds: { minX, maxX, minZ, maxZ },

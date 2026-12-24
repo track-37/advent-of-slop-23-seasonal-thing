@@ -2,8 +2,8 @@
 // mono-yellow rooms, humming fluorescent lights, and decorations nobody took
 // down. No monsters.
 import * as THREE from 'three';
-import { CHUNK, CELL, EYE, WALL_H, RADIUS, World, type ChunkData } from './world';
-import { buildActiveWorld, updateFlicker, type BuiltWorld } from './chunkbuild';
+import { CHUNK, CELL, EYE, WALL_H, RADIUS, LEVEL_H, World, stairFootprint, stairHole, stairU, type ChunkData } from './world';
+import { buildActiveWorld, updateFlicker, type BuiltWorld, type ColData } from './chunkbuild';
 import { makeCarpet, makeCeiling, makeEnvironment, makeNeedle, makePaperAtlas, makeRubber, makeSatinNormal, makeSprig, makeBark, makeWallpaper } from './textures';
 import { Controls } from './controls';
 import { Sound } from './audio';
@@ -92,6 +92,7 @@ const mats = {
   }),
   socket: new THREE.MeshStandardMaterial({ color: 0x2e2e2a, roughness: 0.45, metalness: 0.2 }),
   hook: new THREE.MeshStandardMaterial({ color: 0xc9cdd2, metalness: 0.9, roughness: 0.38 }),
+  stair: new THREE.MeshStandardMaterial({ color: 0x8f8a80, roughness: 0.9, metalness: 0 }),
   plastic: new THREE.MeshPhysicalMaterial({
     vertexColors: true, roughness: 0.35, metalness: 0,
     clearcoat: 0.25, clearcoatRoughness: 0.3,
@@ -129,14 +130,18 @@ let builtChunkZ = NaN;
 function rebuildWorld(): void {
   const pcx = Math.floor(camera.position.x / CELL / CHUNK);
   const pcz = Math.floor(camera.position.z / CELL / CHUNK);
-  const chunks: ChunkData[] = [];
+  const P = Math.round(pos.y / LEVEL_H);
+  const cols: ColData[] = [];
   for (let dx = -RADIUS; dx <= RADIUS; dx++) {
     for (let dy = -RADIUS; dy <= RADIUS; dy++) {
-      chunks.push(world.ensure(pcx + dx, pcz + dy));
+      cols.push({
+        cur: world.ensure(pcx + dx, pcz + dy, P),
+        below: world.ensure(pcx + dx, pcz + dy, P - 1),
+      });
     }
   }
-  world.evictFar(pcx, pcz);
-  const next = buildActiveWorld(world, chunks, mats);
+  world.evictFar(pcx, pcz, P);
+  const next = buildActiveWorld(world, cols, mats);
   if (built !== null) {
     scene.remove(built.group);
     built.dispose();
@@ -147,8 +152,8 @@ function rebuildWorld(): void {
   builtChunkZ = pcz;
 }
 
-const pos = new THREE.Vector3((world.spawnX + 0.5) * CELL, EYE, (world.spawnZ + 0.5) * CELL);
-camera.position.copy(pos);
+const pos = new THREE.Vector3((world.spawnX + 0.5) * CELL, 0, (world.spawnZ + 0.5) * CELL);
+camera.position.set(pos.x, pos.y + EYE, pos.z);
 const controls = new Controls(canvas, app);
 controls.yaw = world.spawnYaw;
 controls.initTouch();
@@ -173,7 +178,10 @@ function stepPlayer(dt: number): void {
   right.set(Math.cos(yaw), 0, -Math.sin(yaw));
   pos.x += (fwd.x * ax.y + right.x * ax.x) * speed * dt;
   pos.z += (fwd.z * ax.y + right.z * ax.x) * speed * dt;
-  world.collide(pos);
+  const level = Math.round(pos.y / LEVEL_H);
+  world.collide(pos, level);
+  // Feet follow the floor, or the flight ramp inside a shaft hole.
+  pos.y = world.heightAt(pos.x, pos.z, pos.y);
 
   // Subtle head bob + synced footsteps; both scale with speed.
   bobPhase += dt * 7.6 * (speed / SPEED_WALK) * movedSmooth;
@@ -182,14 +190,16 @@ function stepPlayer(dt: number): void {
   if (prevBobSin <= 0 && bobSin > 0 && movedSmooth > 0.4) sound.step();
   prevBobSin = bobSin;
 
-  camera.position.set(pos.x, EYE + bobY, pos.z);
+  camera.position.set(pos.x, pos.y + EYE + bobY, pos.z);
   camera.rotation.y = yaw;
   camera.rotation.x = controls.pitch;
 
-  // Crossed a chunk boundary? Rebuild the active set (rare, cheap).
+  // Crossed a chunk boundary or a level? Rebuild the active set (rare, cheap).
   const pcx = Math.floor(pos.x / CELL / CHUNK);
   const pcz = Math.floor(pos.z / CELL / CHUNK);
-  if (pcx !== builtChunkX || pcz !== builtChunkZ) rebuildWorld();
+  if (pcx !== builtChunkX || pcz !== builtChunkZ || level !== (built?.level ?? NaN)) {
+    rebuildWorld();
+  }
 }
 
 // --- Light pool -----------------------------------------------------------
@@ -210,7 +220,7 @@ function updateLightPool(): void {
       l.intensity = 0;
       return;
     }
-    l.position.set(s.f.spec.x, WALL_H - 0.3, s.f.spec.z);
+    l.position.set(s.f.spec.x, WALL_H - 0.3 + (built?.level ?? 0) * LEVEL_H, s.f.spec.z);
     l.intensity = 9 * s.f.level;
     const prev = prevLevel.get(s.i) ?? 1;
     if (prev > 0.5 && s.f.level < 0.5 && s.d2 < 64) sound.flickerBuzz(true);
@@ -325,10 +335,63 @@ requestAnimationFrame(frame);
   fps: () => 1000 / emaMs,
   quality: () => ({ qIdx, pixelRatio: prBase * steps[qIdx]! }),
   info: () => ({ ...renderer.info.render }),
-  pos: () => ({ x: pos.x, z: pos.z, yaw: controls.yaw }),
+  pos: () => ({ x: pos.x, z: pos.z, y: pos.y, yaw: controls.yaw }),
   spawn: () => ({ x: (world.spawnX + 0.5) * CELL, z: (world.spawnZ + 0.5) * CELL, yaw: world.spawnYaw }),
-  tp: (x: number, z: number): void => {
-    pos.set(x, EYE, z);
+  tp: (x: number, z: number, l?: number): void => {
+    pos.set(x, (l ?? Math.round(pos.y / LEVEL_H)) * LEVEL_H, z);
+  },
+  level: (): number => Math.round(pos.y / LEVEL_H),
+  heightAt: (x: number, z: number, y: number): number => world.heightAt(x, z, y),
+  holes: (): Array<{ x0: number; z0: number; x1: number; z1: number; level: number }> => {
+    const out: Array<{ x0: number; z0: number; x1: number; z1: number; level: number }> = [];
+    for (const c of world.chunks.values()) {
+      if (c.stair === null) continue;
+      const h = stairHole(c.stair);
+      out.push({ x0: h.x0, z0: h.z0, x1: h.x1, z1: h.z1, level: c.level });
+    }
+    return out;
+  },
+  chunkKeys: (): string[] => [...world.chunks.keys()],
+  heightDbg: (x: number, z: number, y: number): string => {
+    const cur = Math.round(y / LEVEL_H);
+    const colX = Math.floor(x / CELL / CHUNK);
+    const colZ = Math.floor(z / CELL / CHUNK);
+    const parts: string[] = [`cur=${cur} col=${colX},${colZ}`];
+    for (const l of [cur - 1, cur, cur + 1]) {
+      const k = `${colX},${colZ},${l}`;
+      const c = world.chunks.get(k);
+      parts.push(`${k}:${c === undefined ? 'none' : c.stair === null ? 'nostair' : 'stair'}`);
+    }
+    return parts.join(' ');
+  },
+  uAt: (x: number, z: number): Array<{ level: number; u: number | null }> => {
+    const out: Array<{ level: number; u: number | null }> = [];
+    for (const c of world.chunks.values()) {
+      if (c.stair === null) continue;
+      out.push({ level: c.level, u: stairU(c.stair, x, z) });
+    }
+    return out;
+  },
+  stairs: (): Array<{
+    x0: number; z0: number; x1: number; z1: number;
+    level: number; axis: number; dir: number; mask: number;
+  }> => {
+    const out: Array<{
+      x0: number; z0: number; x1: number; z1: number;
+      level: number; axis: number; dir: number; mask: number;
+    }> = [];
+    for (const c of world.chunks.values()) {
+      if (c.stair === null) continue;
+      const f = stairFootprint(c.stair);
+      out.push({
+        x0: f.x0, z0: f.z0, x1: f.x1, z1: f.z1,
+        level: c.level,
+        axis: c.stair.axis,
+        dir: c.stair.dir,
+        mask: c.stair.mask,
+      });
+    }
+    return out;
   },
   look: (yaw: number, pitch: number): void => {
     controls.yaw = yaw;

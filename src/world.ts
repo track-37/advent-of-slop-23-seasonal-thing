@@ -12,6 +12,68 @@ export const WALL_T = 0.12;
 export const EYE = 1.62;
 export const PILLAR = 0.5;
 export const RADIUS = 1; // active chunks in each direction (3x3 = 24x24 cells)
+export const SLAB = 0.28; // floor slab between levels
+export const LEVEL_H = WALL_H + SLAB; // 2.98 m floor-to-floor
+/** Stair flight: two-cell footprint, 1 m landings, 17 risers. */
+export const STAIR_LANDING = 1.0;
+export const STAIR_RUN = 4.8;
+export const STAIR_WIDTH = 1.2;
+export const STAIR_STEPS = 17;
+
+export interface StairSpec {
+  axis: 0 | 1; // 0: flight runs along X, 1: along Z
+  gx: number;
+  gy: number; // footprint origin cell (two cells along the axis)
+  dir: 1 | -1; // climb direction along the axis from the origin cell
+  mask: number; // handrail sides: bit 0 = side A, bit 1 = side B
+}
+
+/** Footprint rectangle of a shaft (world coords), two cells along the axis. */
+export function stairFootprint(s: StairSpec): { x0: number; z0: number; x1: number; z1: number } {
+  if (s.axis === 0) {
+    return { x0: s.gx * CELL, z0: s.gy * CELL, x1: (s.gx + 2) * CELL, z1: (s.gy + 1) * CELL };
+  }
+  return { x0: s.gx * CELL, z0: s.gy * CELL, x1: (s.gx + 1) * CELL, z1: (s.gy + 2) * CELL };
+}
+
+/** Distance along the flight axis from the bottom end. */
+function stairS(s: StairSpec, x: number, z: number): number {
+  const f = stairFootprint(s);
+  if (s.axis === 0) return s.dir === 1 ? x - f.x0 : f.x1 - x;
+  return s.dir === 1 ? z - f.z0 : f.z1 - z;
+}
+
+/** Hole rectangle (the flight void) cut in the slab at the TOP of the level. */
+export function stairHole(s: StairSpec): { x0: number; z0: number; x1: number; z1: number } {
+  const f = stairFootprint(s);
+  const a0 = STAIR_LANDING;
+  const a1 = STAIR_LANDING + STAIR_RUN;
+  const w0 = s.axis === 0 ? (s.dir === 1 ? f.x0 + a0 : f.x1 - a1) : (s.dir === 1 ? f.z0 + a0 : f.z1 - a1);
+  const w1 = s.axis === 0 ? (s.dir === 1 ? f.x0 + a1 : f.x1 - a0) : (s.dir === 1 ? f.z0 + a1 : f.z1 - a0);
+  const lo = Math.min(w0, w1);
+  const hi = Math.max(w0, w1);
+  const c = (s.axis === 0 ? f.z0 + f.z1 : f.x0 + f.x1) / 2;
+  const side0 = c - STAIR_WIDTH / 2;
+  const side1 = c + STAIR_WIDTH / 2;
+  return s.axis === 0
+    ? { x0: lo, z0: side0, x1: hi, z1: side1 }
+    : { x0: side0, z0: lo, x1: side1, z1: hi };
+}
+
+/** Flight parameter 0..1 for a point inside the hole rect, else null. */
+export function stairU(s: StairSpec, x: number, z: number): number | null {
+  const h = stairHole(s);
+  if (x < h.x0 || x > h.x1 || z < h.z0 || z > h.z1) return null;
+  const u = (stairS(s, x, z) - STAIR_LANDING) / STAIR_RUN;
+  return Math.max(0, Math.min(1, u));
+}
+
+/** Is this cell inside the shaft footprint? */
+export function cellInShaft(s: StairSpec, x: number, y: number): boolean {
+  return s.axis === 0
+    ? y === s.gy && x >= s.gx && x <= s.gx + 1
+    : x === s.gx && y >= s.gy && y <= s.gy + 1;
+}
 
 export interface FixtureSpec {
   x: number; z: number;
@@ -26,7 +88,7 @@ export interface TreeBulb { x: number; y: number; z: number; c: [number, number,
 export interface TreeSpec { x: number; z: number; bulbs: TreeBulb[]; }
 
 export interface ChunkData {
-  cx: number; cy: number; epoch: number;
+  cx: number; cy: number; level: number; epoch: number;
   vIn: Uint8Array; // interior vertical lines, local lx 1..CHUNK-1: (lx-1)*CHUNK + ly
   hIn: Uint8Array; // interior horizontal lines, local ly 1..CHUNK-1: (ly-1)*CHUNK + lx
   pillars: Uint8Array; // CHUNK*CHUNK
@@ -34,6 +96,7 @@ export interface ChunkData {
   strings: StringSpec[];
   presents: PresentSpec[];
   tree: TreeSpec | null;
+  stair: StairSpec | null;
 }
 
 const SEED = (Math.random() * 0x7fffffff) | 0;
@@ -78,12 +141,12 @@ export class World {
   spawnYaw = 0;
 
   constructor() {
-    this.ensure(0, 0);
+    this.ensure(0, 0, 0);
     this.pickSpawn();
   }
 
-  private key(cx: number, cy: number): string {
-    return cx + ',' + cy;
+  private key(cx: number, cy: number, level: number): string {
+    return cx + ',' + cy + ',' + level;
   }
 
   private pickSpawn(): void {
@@ -91,7 +154,7 @@ export class World {
     let found = false;
     for (let y = 0; y < CHUNK && !found; y++) {
       for (let x = 0; x < CHUNK; x++) {
-        if (this.wallH(x, y) === 0) {
+        if (this.wallH(x, y, 0) === 0) {
           this.spawnX = x;
           this.spawnZ = y;
           found = true;
@@ -101,9 +164,9 @@ export class World {
     }
     const sx = this.spawnX;
     const sy = this.spawnZ;
-    const openN = this.wallH(sx, sy) === 0;
-    const openE = sx < CHUNK - 1 && this.wallV(sx + 1, sy) === 0;
-    const openS = sy < CHUNK - 1 && this.wallH(sx, sy + 1) === 0;
+    const openN = this.wallH(sx, sy, 0) === 0;
+    const openE = sx < CHUNK - 1 && this.wallV(sx + 1, sy, 0) === 0;
+    const openS = sy < CHUNK - 1 && this.wallH(sx, sy + 1, 0) === 0;
     if (openN) this.spawnYaw = 0;
     else if (openE) this.spawnYaw = -Math.PI / 2;
     else if (openS) this.spawnYaw = Math.PI;
@@ -112,29 +175,35 @@ export class World {
 
   /** Load (or return cached) chunk; first visit of the session uses epoch 0,
    *  every re-entry after eviction uses a fresh epoch. */
-  ensure(cx: number, cy: number): ChunkData {
-    const k = this.key(cx, cy);
+  ensure(cx: number, cy: number, level: number): ChunkData {
+    const k = this.key(cx, cy, level);
     const cached = this.chunks.get(k);
     if (cached !== undefined) return cached;
     const epoch = this.epochs.get(k) ?? 0;
     this.epochs.set(k, epoch + 1);
-    const c = this.buildChunk(cx, cy, epoch);
+    const c = this.buildChunk(cx, cy, level, epoch);
     this.chunks.set(k, c);
     return c;
   }
 
-  evictFar(px: number, py: number): void {
+  evictFar(px: number, py: number, level: number): void {
     for (const k of [...this.chunks.keys()]) {
-      const [cx, cy] = k.split(',').map(Number) as [number, number];
-      if (Math.abs(cx - px) > RADIUS + 1 || Math.abs(cy - py) > RADIUS + 1) {
+      const [cx, cy, l] = k.split(',').map(Number) as [number, number, number];
+      if (
+        Math.abs(cx - px) > RADIUS + 1 ||
+        Math.abs(cy - py) > RADIUS + 1 ||
+        l < level - 1 ||
+        l > level + 1
+      ) {
         this.chunks.delete(k);
       }
     }
   }
 
-  private buildChunk(cx: number, cy: number, epoch: number): ChunkData {
+  private buildChunk(cx: number, cy: number, level: number, epoch: number): ChunkData {
     const rng = mulberry32(
-      (Math.imul(cx + 1, 374761393) ^ Math.imul(cy + 1, 668265263) ^ SEED ^ Math.imul(epoch + 1, 0x9e3779b9)) | 0,
+      (Math.imul(cx + 1, 374761393) ^ Math.imul(cy + 1, 668265263) ^ SEED ^
+        Math.imul(epoch + 1, 0x9e3779b9) ^ Math.imul(level + 1, 0x85ebca6b)) | 0,
     );
     const vIn = new Uint8Array((CHUNK - 1) * CHUNK).fill(1);
     const hIn = new Uint8Array(CHUNK * (CHUNK - 1)).fill(1);
@@ -191,10 +260,32 @@ export class World {
       }
     }
 
+    // Stair shaft: an enclosed two-cell tower connecting this level to the
+    // one above. Its footprint overrides the maze (the shaft brings its own
+    // walls), so decor and pillars stay out of it.
+    let stair: StairSpec | null = null;
+    if (rng() < 0.33) {
+      const axis: 0 | 1 = rng() < 0.5 ? 0 : 1;
+      // Global cells: the footprint helpers below work in world coords.
+      const gx = axis === 0
+        ? cx * CHUNK + Math.floor(rng() * (CHUNK - 1))
+        : cx * CHUNK + Math.floor(rng() * CHUNK);
+      const gy = axis === 0
+        ? cy * CHUNK + Math.floor(rng() * CHUNK)
+        : cy * CHUNK + Math.floor(rng() * (CHUNK - 1));
+      const dir: 1 | -1 = rng() < 0.5 ? 1 : -1;
+      const roll = Math.floor(rng() * 3);
+      const mask = roll === 0 ? 0 : roll === 1 ? (rng() < 0.5 ? 1 : 2) : 3;
+      stair = { axis, gx, gy, dir, mask };
+    }
+    const inShaft = (x: number, y: number): boolean => stair !== null && cellInShaft(stair, x, y);
+
     // Pillars.
     const nPillars = Math.floor(rng() * 3);
     for (let i = 0; i < nPillars; i++) {
-      pillars[vid(Math.floor(rng() * CHUNK), Math.floor(rng() * CHUNK))] = 1;
+      const px = Math.floor(rng() * CHUNK);
+      const py = Math.floor(rng() * CHUNK);
+      if (!inShaft(px, py)) pillars[vid(px, py)] = 1;
     }
 
     // Decor specs, all in world coordinates.
@@ -207,7 +298,7 @@ export class World {
       for (let ly = 0; ly < CHUNK; ly++) {
         const wx = (ox + lx + 0.5) * CELL;
         const wz = (oz + ly + 0.5) * CELL;
-        if (rng() < 0.8) {
+        if (!inShaft(lx, ly) && rng() < 0.8) {
           const lit = rng() < 0.82;
           const flicker = lit && rng() < 0.07;
           fixtures.push({
@@ -217,10 +308,10 @@ export class World {
             alongX: (lx + ly) % 2 === 0,
           });
         }
-        if (rng() < 0.22) {
+        if (!inShaft(lx, ly) && rng() < 0.22) {
           strings.push({ x: wx, z: wz, alongX: rng() < 0.5, sag: 0.3 + rng() * 0.15 });
         }
-        if (rng() < 0.1) {
+        if (!inShaft(lx, ly) && rng() < 0.1) {
           const n = 1 + Math.floor(rng() * 3);
           for (let k = 0; k < n; k++) {
             presents.push({
@@ -241,51 +332,95 @@ export class World {
     // An occasional tree: the far room with decorations nobody took down.
     let tree: TreeSpec | null = null;
     if (rng() < 0.18) {
-      const tx = (ox + Math.floor(rng() * CHUNK) + 0.5) * CELL;
-      const tz = (oz + Math.floor(rng() * CHUNK) + 0.5) * CELL;
-      const bulbs: TreeBulb[] = [];
-      for (let i = 0; i < 64; i++) {
-        const y = 0.55 + rng() * 1.75;
-        const r = Math.max(0.06, coneRadius(y)) * 0.85;
-        const a = rng() * Math.PI * 2;
-        bulbs.push({
-          x: tx + Math.cos(a) * r, y, z: tz + Math.sin(a) * r,
-          c: BULB_COLORS[Math.floor(rng() * BULB_COLORS.length)]!,
-        });
+      const tlx = Math.floor(rng() * CHUNK);
+      const tly = Math.floor(rng() * CHUNK);
+      if (!inShaft(tlx, tly)) {
+        const tx = (ox + tlx + 0.5) * CELL;
+        const tz = (oz + tly + 0.5) * CELL;
+        const bulbs: TreeBulb[] = [];
+        for (let i = 0; i < 64; i++) {
+          const y = 0.55 + rng() * 1.75;
+          const r = Math.max(0.06, coneRadius(y)) * 0.85;
+          const a = rng() * Math.PI * 2;
+          bulbs.push({
+            x: tx + Math.cos(a) * r, y, z: tz + Math.sin(a) * r,
+            c: BULB_COLORS[Math.floor(rng() * BULB_COLORS.length)]!,
+          });
+        }
+        tree = { x: tx, z: tz, bulbs };
       }
-      tree = { x: tx, z: tz, bulbs };
     }
 
-    return { cx, cy, epoch, vIn, hIn, pillars, fixtures, strings, presents, tree };
+    return { cx, cy, level, epoch, vIn, hIn, pillars, fixtures, strings, presents, tree, stair };
   }
 
   // --- Wall queries (deterministic, chunk-cache backed) -------------------
 
+  /** Is this cell inside some shaft footprint at this level? */
+  private shaftCell(x: number, y: number, level: number): boolean {
+    const c = this.chunks.get(this.key(Math.floor(x / CHUNK), Math.floor(y / CHUNK), level));
+    return c !== undefined && c.stair !== null && cellInShaft(c.stair, x, y);
+  }
+
   /** Vertical wall line at global x=gx spanning cell row gy. */
-  wallV(gx: number, gy: number): number {
-    if (mod(gx, CHUNK) === 0) return hash2(gx, gy, SEED ^ 0x51ab3f) < 0.6 ? 0 : 1;
-    const c = this.chunks.get(this.key(Math.floor(gx / CHUNK), Math.floor(gy / CHUNK)));
+  wallV(gx: number, gy: number, level: number): number {
+    if (this.shaftCell(gx - 1, gy, level) || this.shaftCell(gx, gy, level)) return 0;
+    if (mod(gx, CHUNK) === 0) {
+      return hash2(gx, gy, SEED ^ 0x51ab3f ^ Math.imul(level + 1, 0x7919)) < 0.6 ? 0 : 1;
+    }
+    const c = this.chunks.get(this.key(Math.floor(gx / CHUNK), Math.floor(gy / CHUNK), level));
     if (c === undefined) return 1;
     return c.vIn[(mod(gx, CHUNK) - 1) * CHUNK + mod(gy, CHUNK)]!;
   }
 
   /** Horizontal wall line at global y=gy spanning cell column gx. */
-  wallH(gx: number, gy: number): number {
-    if (mod(gy, CHUNK) === 0) return hash2(gx, gy, SEED ^ 0x9c3f77) < 0.6 ? 0 : 1;
-    const c = this.chunks.get(this.key(Math.floor(gx / CHUNK), Math.floor(gy / CHUNK)));
+  wallH(gx: number, gy: number, level: number): number {
+    if (this.shaftCell(gx, gy - 1, level) || this.shaftCell(gx, gy, level)) return 0;
+    if (mod(gy, CHUNK) === 0) {
+      return hash2(gx, gy, SEED ^ 0x9c3f77 ^ Math.imul(level + 1, 0x7919)) < 0.6 ? 0 : 1;
+    }
+    const c = this.chunks.get(this.key(Math.floor(gx / CHUNK), Math.floor(gy / CHUNK), level));
     if (c === undefined) return 1;
     return c.hIn[(mod(gy, CHUNK) - 1) * CHUNK + mod(gx, CHUNK)]!;
   }
 
-  pillarAt(gx: number, gy: number): boolean {
-    const c = this.chunks.get(this.key(Math.floor(gx / CHUNK), Math.floor(gy / CHUNK)));
+  pillarAt(gx: number, gy: number, level: number): boolean {
+    if (this.shaftCell(gx, gy, level)) return false;
+    const c = this.chunks.get(this.key(Math.floor(gx / CHUNK), Math.floor(gy / CHUNK), level));
     if (c === undefined) return false;
     return c.pillars[mod(gy, CHUNK) * CHUNK + mod(gx, CHUNK)] === 1;
   }
 
+  // --- Vertical movement ----------------------------------------------------
+
+  /** Foot height at (x, z): the floor under the player, or the flight ramp
+   *  inside a shaft hole. The ramp whose height is closest to the current y
+   *  wins, so stacked shafts in one column never fight. */
+  heightAt(x: number, z: number, y: number): number {
+    const cur = Math.round(y / LEVEL_H);
+    const colX = Math.floor(x / CELL / CHUNK);
+    const colZ = Math.floor(z / CELL / CHUNK);
+    let best = cur * LEVEL_H;
+    let bestD = Infinity;
+    for (const l of [cur - 1, cur, cur + 1]) {
+      const c = this.chunks.get(this.key(colX, colZ, l));
+      const s = c === undefined ? null : c.stair;
+      if (s === null) continue;
+      const u = stairU(s, x, z);
+      if (u === null) continue;
+      const r = (l + u) * LEVEL_H;
+      const d = Math.abs(r - y);
+      if (d < bestD) {
+        bestD = d;
+        best = r;
+      }
+    }
+    return best;
+  }
+
   // --- Collision -----------------------------------------------------------
 
-  collide(pos: THREE.Vector3): void {
+  collide(pos: THREE.Vector3, level: number): void {
     const cx = Math.floor(pos.x / CELL);
     const cy = Math.floor(pos.z / CELL);
     const minD = 0.26 + WALL_T / 2;
@@ -295,14 +430,101 @@ export class World {
           const gx = cx + dx;
           const gy = cy + dy;
           // West and north edges of this cell.
-          if (this.wallV(gx, gy) === 1) {
+          if (this.wallV(gx, gy, level) === 1) {
             this.pushSegment(pos, 0, gx * CELL, gy * CELL, (gy + 1) * CELL, minD);
           }
-          if (this.wallH(gx, gy) === 1) {
+          if (this.wallH(gx, gy, level) === 1) {
             this.pushSegment(pos, 1, gy * CELL, gx * CELL, (gx + 1) * CELL, minD);
           }
-          if (this.pillarAt(gx, gy)) {
+          if (this.pillarAt(gx, gy, level)) {
             this.pushBox(pos, (gx + 0.5) * CELL, (gy + 0.5) * CELL, PILLAR / 2, 0.26);
+          }
+        }
+      }
+    }
+    this.shaftCollide(pos, level);
+  }
+
+  /** Shaft perimeter + handrail push-out for shafts the player is inside. */
+  private shaftCollide(pos: THREE.Vector3, level: number): void {
+    const cx = Math.floor(pos.x / CELL);
+    const cy = Math.floor(pos.z / CELL);
+    const minD = 0.26 + WALL_T / 2;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const colX = Math.floor((cx + dx) / CHUNK);
+        const colZ = Math.floor((cy + dy) / CHUNK);
+        for (const l of [level - 1, level]) {
+          const c = this.chunks.get(this.key(colX, colZ, l));
+          const s = c === undefined ? null : c.stair;
+          if (s === null) continue;
+          const f = stairFootprint(s);
+          if (
+            pos.x < f.x0 - 0.6 || pos.x > f.x1 + 0.6 ||
+            pos.z < f.z0 - 0.6 || pos.z > f.z1 + 0.6
+          ) continue;
+          const y0 = l * LEVEL_H;
+          if (pos.y < y0 - 0.4 || pos.y > y0 + LEVEL_H + 0.4) continue;
+          const door = 0.7; // half doorway width
+          const onUpper = pos.y > y0 + LEVEL_H * 0.5;
+          const off = STAIR_WIDTH / 2 + 0.06;
+          const s0 = STAIR_LANDING;
+          const s1 = STAIR_LANDING + STAIR_RUN;
+          if (s.axis === 0) {
+            const zc = (f.z0 + f.z1) / 2;
+            // Long sides (planes at z), solid at both levels.
+            this.pushSegment(pos, 1, f.z0, f.x0, f.x1, minD);
+            this.pushSegment(pos, 1, f.z1, f.x0, f.x1, minD);
+            // End walls (planes at x): doorway on the lower level's end only.
+            if (onUpper) this.pushSegment(pos, 0, f.x0, f.z0, f.z1, minD);
+            else {
+              this.pushSegment(pos, 0, f.x0, f.z0, zc - door, minD);
+              this.pushSegment(pos, 0, f.x0, zc + door, f.z1, minD);
+            }
+            if (onUpper) {
+              this.pushSegment(pos, 0, f.x1, f.z0, zc - door, minD);
+              this.pushSegment(pos, 0, f.x1, zc + door, f.z1, minD);
+            } else this.pushSegment(pos, 0, f.x1, f.z0, f.z1, minD);
+            // Handrails along the flight sides (planes at z).
+            const x0 = s.dir === 1 ? f.x0 + s0 : f.x1 - s1;
+            const x1 = s.dir === 1 ? f.x0 + s1 : f.x1 - s0;
+            if ((s.mask & 1) !== 0) this.pushSegment(pos, 1, zc - off, x0, x1, minD);
+            if ((s.mask & 2) !== 0) this.pushSegment(pos, 1, zc + off, x0, x1, minD);
+          } else {
+            const xc = (f.x0 + f.x1) / 2;
+            // Long sides (planes at x), solid at both levels.
+            this.pushSegment(pos, 0, f.x0, f.z0, f.z1, minD);
+            this.pushSegment(pos, 0, f.x1, f.z0, f.z1, minD);
+            // End walls (planes at z): doorway on the lower level's end only.
+            if (onUpper) this.pushSegment(pos, 1, f.z0, f.x0, f.x1, minD);
+            else {
+              this.pushSegment(pos, 1, f.z0, f.x0, xc - door, minD);
+              this.pushSegment(pos, 1, f.z0, xc + door, f.x1, minD);
+            }
+            if (onUpper) {
+              this.pushSegment(pos, 1, f.z1, f.x0, xc - door, minD);
+              this.pushSegment(pos, 1, f.z1, xc + door, f.x1, minD);
+            } else this.pushSegment(pos, 1, f.z1, f.x0, f.x1, minD);
+            // Handrails along the flight sides (planes at x).
+            const z0 = s.dir === 1 ? f.z0 + s0 : f.z1 - s1;
+            const z1 = s.dir === 1 ? f.z0 + s1 : f.z1 - s0;
+            if ((s.mask & 1) !== 0) this.pushSegment(pos, 0, xc - off, z0, z1, minD);
+            if ((s.mask & 2) !== 0) this.pushSegment(pos, 0, xc + off, z0, z1, minD);
+          }
+          // Curb across the far end of the upper hole: solid board, and solid
+          // to the feet (otherwise you step over it and drop 3 m).
+          const upY = y0 + LEVEL_H;
+          if (pos.y > upY - 0.5 && pos.y < upY + 1.5) {
+            const w = STAIR_WIDTH / 2 + WALL_T;
+            if (s.axis === 0) {
+              const cx = s.dir === 1 ? f.x0 + STAIR_LANDING : f.x1 - STAIR_LANDING;
+              const zc = (f.z0 + f.z1) / 2;
+              this.pushSegment(pos, 0, cx, zc - w, zc + w, minD);
+            } else {
+              const cz = s.dir === 1 ? f.z0 + STAIR_LANDING : f.z1 - STAIR_LANDING;
+              const xc = (f.x0 + f.x1) / 2;
+              this.pushSegment(pos, 1, cz, xc - w, xc + w, minD);
+            }
           }
         }
       }
