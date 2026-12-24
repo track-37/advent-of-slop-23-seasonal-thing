@@ -348,8 +348,8 @@ requestAnimationFrame(frame);
   info: () => ({ ...renderer.info.render }),
   pos: () => ({ x: pos.x, z: pos.z, y: pos.y, yaw: controls.yaw }),
   spawn: () => ({ x: (world.spawnX + 0.5) * CELL, z: (world.spawnZ + 0.5) * CELL, yaw: world.spawnYaw }),
-  tp: (x: number, z: number, l?: number): void => {
-    pos.set(x, (l ?? Math.round(pos.y / LEVEL_H)) * LEVEL_H, z);
+  tp: (x: number, z: number, l?: number, y?: number): void => {
+    pos.set(x, y ?? (l ?? Math.round(pos.y / LEVEL_H)) * LEVEL_H, z);
   },
   level: (): number => Math.round(pos.y / LEVEL_H),
   heightAt: (x: number, z: number, y: number): number => world.heightAt(x, z, y),

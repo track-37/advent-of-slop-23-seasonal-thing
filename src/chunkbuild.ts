@@ -180,6 +180,7 @@ function shaftGeos(
   walls: THREE.BufferGeometry[],
   curbs: THREE.BufferGeometry[],
   trim: THREE.BufferGeometry[],
+  garland: THREE.Matrix4[],
 ): void {
   const f = stairFootprint(s);
   const y0 = l * LEVEL_H;
@@ -221,15 +222,77 @@ function shaftGeos(
   }
   // Stringers: two sloped boards under the flight sides.
   const slopeLen = Math.hypot(STAIR_RUN, LEVEL_H) + 0.3;
-  const angle = Math.atan2(LEVEL_H, STAIR_RUN) * (up ? 1 : -1);
+  const angle = Math.atan2(LEVEL_H, STAIR_RUN);
   for (const side of [-1, 1]) {
-    const g = new THREE.BoxGeometry(slopeLen, 0.3, 0.04);
-    g.rotateZ(s.axis === 0 ? angle : 0);
-    if (s.axis === 1) g.rotateY(Math.PI / 2);
+    const g = s.axis === 0
+      ? new THREE.BoxGeometry(slopeLen, 0.3, 0.04)
+      : new THREE.BoxGeometry(0.04, 0.3, slopeLen);
+    if (s.axis === 0) g.rotateZ(s.dir === 1 ? angle : -angle);
+    else g.rotateX(s.dir === 1 ? -angle : angle);
     const [sx, sy, sz] = at(STAIR_LANDING + STAIR_RUN / 2, y0 + LEVEL_H / 2 - 0.12);
     if (s.axis === 0) g.translate(sx, sy, sz + side * (STAIR_WIDTH / 2 + 0.02));
     else g.translate(sx + side * (STAIR_WIDTH / 2 + 0.02), sy, sz);
     steps.push(g);
+  }
+
+  // Handrails on the rolled sides: posts, newels, sloped top rail in oak,
+  // with evergreen garland clusters draped over each rail.
+  const railYaw = s.axis === 0 ? (up ? Math.PI / 2 : -Math.PI / 2) : (up ? 0 : Math.PI);
+  const railAngle = s.dir === 1 ? angle : -angle;
+  for (const bit of [1, 2]) {
+    if ((s.mask & bit) === 0) continue;
+    const sideSign = bit === 1 ? -1 : 1;
+    const off = STAIR_WIDTH / 2 + 0.06;
+    const post = (a: number, h: number, w: number): void => {
+      const u = (a - STAIR_LANDING) / STAIR_RUN;
+      const baseY = y0 + u * LEVEL_H;
+      const [px, , pz] = at(a, 0);
+      const g = new THREE.BoxGeometry(w, h, w);
+      g.translate(
+        s.axis === 0 ? px : xc + sideSign * off,
+        baseY + h / 2,
+        s.axis === 0 ? zc + sideSign * off : pz,
+      );
+      steps.push(g);
+    };
+    for (let i = 0; i < 6; i++) post(1.2 + i * 0.88, 0.92, 0.05);
+    post(STAIR_LANDING, 1.0, 0.07);
+    post(STAIR_LANDING + STAIR_RUN, 1.0, 0.07);
+    const rail = s.axis === 0
+      ? new THREE.BoxGeometry(slopeLen + 0.2, 0.05, 0.07)
+      : new THREE.BoxGeometry(0.07, 0.05, slopeLen + 0.2);
+    if (s.axis === 0) rail.rotateZ(railAngle);
+    else rail.rotateX(-railAngle);
+    const [rx, , rz] = at(STAIR_LANDING + STAIR_RUN / 2, y0 + LEVEL_H / 2 + 0.92);
+    if (s.axis === 0) rail.translate(rx, y0 + LEVEL_H / 2 + 0.92, zc + sideSign * off);
+    else rail.translate(xc + sideSign * off, y0 + LEVEL_H / 2 + 0.92, rz);
+    steps.push(rail);
+    // Garland: sprig clusters hung over the rail, stems along it, tips down.
+    for (let i = 0; i < 9; i++) {
+      const a = 1.3 + i * 0.52;
+      const u = (a - STAIR_LANDING) / STAIR_RUN;
+      const r1 = hash2(i * 7 + bit, s.gx + s.gy * 3 + l, 0x51aa3f);
+      const r2 = hash2(i * 13 + bit * 5, s.gy + s.gx * 7 + l, 0x7919ab);
+      const r3 = hash2(i * 3 + bit * 11, s.gx * 5 + s.gy + l, 0x2f1b77);
+      const [gx2, , gz2] = at(a, 0);
+      const m = new THREE.Matrix4();
+      const e = new THREE.Euler(
+        Math.PI / 2 + 0.55 + r1 * 0.5,
+        railYaw + (r2 - 0.5) * 0.7,
+        (r3 - 0.5) * 0.9,
+        'YXZ',
+      );
+      m.compose(
+        new THREE.Vector3(
+          s.axis === 0 ? gx2 : xc + sideSign * (off + 0.04),
+          y0 + u * LEVEL_H + 0.9,
+          s.axis === 0 ? zc + sideSign * (off + 0.04) : gz2,
+        ),
+        new THREE.Quaternion().setFromEuler(e),
+        new THREE.Vector3(0.4 + r1 * 0.18, 0.4 + r2 * 0.18, 0.4 + r1 * 0.18),
+      );
+      garland.push(m);
+    }
   }
 
   const wall = (axis: 0 | 1, c: number, a: number, b: number, y: number): void => {
@@ -246,20 +309,20 @@ function shaftGeos(
   for (const [ly, upperEnd] of [[y0, false], [y0 + LEVEL_H, true]] as Array<[number, boolean]>) {
     const y = ly + WALL_H / 2;
     if (s.axis === 0) {
-      wall(1, f.z0, f.x0, f.x1, y);
-      wall(1, f.z1, f.x0, f.x1, y);
+      wall(0, f.z0, f.x0, f.x1, y);
+      wall(0, f.z1, f.x0, f.x1, y);
       const lowerEnd = up ? f.x0 : f.x1;
       const upperEndX = up ? f.x1 : f.x0;
       // Doorway end at this level: jambs + header above the opening.
       const endX = upperEnd ? upperEndX : lowerEnd;
-      wall(0, endX, f.z0, zc - door, y);
-      wall(0, endX, zc + door, f.z1, y);
+      wall(1, endX, f.z0, zc - door, y);
+      wall(1, endX, zc + door, f.z1, y);
       const headerG = box(WALL_T, WALL_H - DOOR, door * 2, endX, ly + DOOR + (WALL_H - DOOR) / 2, zc);
       tinted(headerG, 0.95);
       walls.push(headerG);
       // The other end is solid.
       const otherX = upperEnd ? lowerEnd : upperEndX;
-      wall(0, otherX, f.z0, f.z1, y);
+      wall(1, otherX, f.z0, f.z1, y);
       // Casing at the doorway: jambs + head.
       const casing = (cz: number): void => {
         const g = new THREE.BoxGeometry(0.05, DOOR, 0.1);
@@ -274,18 +337,18 @@ function shaftGeos(
       head.translate(endX, ly + DOOR + 0.05, zc);
       trim.push(head);
     } else {
-      wall(0, f.x0, f.z0, f.z1, y);
-      wall(0, f.x1, f.z0, f.z1, y);
+      wall(1, f.x0, f.z0, f.z1, y);
+      wall(1, f.x1, f.z0, f.z1, y);
       const lowerEnd = up ? f.z0 : f.z1;
       const upperEndZ = up ? f.z1 : f.z0;
       const endZ = upperEnd ? upperEndZ : lowerEnd;
-      wall(1, endZ, f.x0, xc - door, y);
-      wall(1, endZ, xc + door, f.x1, y);
+      wall(0, endZ, f.x0, xc - door, y);
+      wall(0, endZ, xc + door, f.x1, y);
       const headerZ = box(door * 2, WALL_H - DOOR, WALL_T, xc, ly + DOOR + (WALL_H - DOOR) / 2, endZ);
       tinted(headerZ, 0.95);
       walls.push(headerZ);
       const otherZ = upperEnd ? lowerEnd : upperEndZ;
-      wall(1, otherZ, f.x0, f.x1, y);
+      wall(0, otherZ, f.x0, f.x1, y);
       const casing = (cx: number): void => {
         const g = new THREE.BoxGeometry(0.1, DOOR, 0.05);
         setGeoColor(g, 0.8, 0.78, 0.74);
@@ -961,10 +1024,11 @@ export function buildActiveWorld(
   const shaftWallParts: THREE.BufferGeometry[] = [];
   const curbParts: THREE.BufferGeometry[] = [];
   const trimParts: THREE.BufferGeometry[] = [];
+  const garlandMats: THREE.Matrix4[] = [];
   for (const col of cols) {
-    if (col.cur.stair !== null) shaftGeos(col.cur.stair, P, stepParts, shaftWallParts, curbParts, trimParts);
+    if (col.cur.stair !== null) shaftGeos(col.cur.stair, P, stepParts, shaftWallParts, curbParts, trimParts, garlandMats);
     if (col.below !== null && col.below.stair !== null) {
-      shaftGeos(col.below.stair, P - 1, stepParts, shaftWallParts, curbParts, trimParts);
+      shaftGeos(col.below.stair, P - 1, stepParts, shaftWallParts, curbParts, trimParts, garlandMats);
     }
   }
   if (stepParts.length > 0) {
@@ -997,6 +1061,21 @@ export function buildActiveWorld(
     if (merged !== null) {
       track(merged);
       group.add(new THREE.Mesh(merged, mats.plastic));
+    }
+  }
+  if (garlandMats.length > 0) {
+    const q1 = new THREE.PlaneGeometry(0.3, 0.55);
+    const q2 = new THREE.PlaneGeometry(0.3, 0.55);
+    q2.rotateY(Math.PI / 2);
+    const cross = mergeGeometries([q1, q2]);
+    q1.dispose();
+    q2.dispose();
+    if (cross !== null) {
+      track(cross);
+      const gm = new THREE.InstancedMesh(cross, mats.sprig, garlandMats.length);
+      garlandMats.forEach((m, i) => gm.setMatrixAt(i, m));
+      gm.instanceMatrix.needsUpdate = true;
+      group.add(gm);
     }
   }
 
