@@ -12,6 +12,8 @@ export interface Fixture {
   spec: FixtureSpec;
   instance: number;
   level: number;
+  floor: number;
+  mesh: THREE.InstancedMesh;
 }
 
 export interface BuiltWorld {
@@ -327,14 +329,14 @@ function shaftGeos(
       wall(1, otherX, f.z0 - WALL_T / 2, f.z1 + WALL_T / 2, y);
       // Casing at the doorway: jambs + head.
       const casing = (cz: number): void => {
-        const g = new THREE.BoxGeometry(0.16, DOOR, 0.1);
+        const g = new THREE.BoxGeometry(0.16, DOOR, 0.22);
         setGeoColor(g, 0.8, 0.78, 0.74);
         g.translate(endX, ly + DOOR / 2, cz);
         trim.push(g);
       };
       casing(zc - door - 0.05);
       casing(zc + door + 0.05);
-      const head = new THREE.BoxGeometry(0.16, 0.1, door * 2 + 0.2);
+      const head = new THREE.BoxGeometry(0.16, 0.16, door * 2 + 0.32);
       setGeoColor(head, 0.8, 0.78, 0.74);
       head.translate(endX, ly + DOOR + 0.05, zc);
       trim.push(head);
@@ -352,14 +354,14 @@ function shaftGeos(
       const otherZ = upperEnd ? lowerEnd : upperEndZ;
       wall(0, otherZ, f.x0 - WALL_T / 2, f.x1 + WALL_T / 2, y);
       const casing = (cx: number): void => {
-        const g = new THREE.BoxGeometry(0.1, DOOR, 0.16);
+        const g = new THREE.BoxGeometry(0.22, DOOR, 0.16);
         setGeoColor(g, 0.8, 0.78, 0.74);
         g.translate(cx, ly + DOOR / 2, endZ);
         trim.push(g);
       };
       casing(xc - door - 0.05);
       casing(xc + door + 0.05);
-      const head = new THREE.BoxGeometry(door * 2 + 0.2, 0.1, 0.16);
+      const head = new THREE.BoxGeometry(door * 2 + 0.32, 0.16, 0.16);
       setGeoColor(head, 0.8, 0.78, 0.74);
       head.translate(xc, ly + DOOR + 0.05, endZ);
       trim.push(head);
@@ -430,53 +432,89 @@ export function buildActiveWorld(
   }
 
   // --- Walls: interior lines + each chunk's west/north boundary lines.
-  const wallParts: THREE.BufferGeometry[] = [];
-  for (const c of chunks) {
-    const ox = c.cx * CHUNK;
-    const oz = c.cy * CHUNK;
-    for (let lx = 1; lx < CHUNK; lx++) {
+  // Built for the player's level AND the levels above/below: a doorway must
+  // never open onto missing walls, and both floors of a stair shaft have to
+  // read as enclosed rooms at the same time.
+  const lvlBelow = new THREE.Group();
+  lvlBelow.position.y = -LEVEL_H;
+  lvl.add(lvlBelow);
+  const lvlAbove = new THREE.Group();
+  lvlAbove.position.y = LEVEL_H;
+  lvl.add(lvlAbove);
+
+  // --- Decor must not float over the arriving shaft's floor hole: the hole
+  // belongs to the level-below shaft, which this level's chunk data does not
+  // know about, so suppress fixtures/strings/presents/trees over it here.
+  const colOf = new Map<string, ColData>();
+  for (const col of cols) colOf.set(`${col.cur.cx},${col.cur.cy}`, col);
+  type Rect = { x0: number; z0: number; x1: number; z1: number };
+  const arriveHole = (c: ChunkData, level: number): Rect | null => {
+    const col = colOf.get(`${c.cx},${c.cy}`);
+    if (col === undefined) return null;
+    const s = level === P ? col.below?.stair : level === P - 1 ? col.below2?.stair : col.cur.stair;
+    return s === undefined || s === null ? null : stairHole(s);
+  };
+  const inHole = (h: Rect | null, x: number, z: number, m: number): boolean =>
+    h !== null && x > h.x0 - m && x < h.x1 + m && z > h.z0 - m && z < h.z1 + m;
+
+  function wallsFor(level: number, list: ChunkData[]): THREE.BufferGeometry[] {
+    const parts: THREE.BufferGeometry[] = [];
+    for (const c of list) {
+      const ox = c.cx * CHUNK;
+      const oz = c.cy * CHUNK;
+      for (let lx = 1; lx < CHUNK; lx++) {
+        for (let ly = 0; ly < CHUNK; ly++) {
+          if (c.vIn[(lx - 1) * CHUNK + ly] === 1) {
+            parts.push(wallBox(CELL, 0, (ox + lx) * CELL, (oz + ly) * CELL, (oz + ly + 1) * CELL));
+          }
+        }
+      }
+      for (let ly = 1; ly < CHUNK; ly++) {
+        for (let lx = 0; lx < CHUNK; lx++) {
+          if (c.hIn[(ly - 1) * CHUNK + lx] === 1) {
+            parts.push(wallBox(CELL, 1, (oz + ly) * CELL, (ox + lx) * CELL, (ox + lx + 1) * CELL));
+          }
+        }
+      }
+      // Boundary lines owned by this chunk (west and north), so neighbours
+      // never double-build the same line.
       for (let ly = 0; ly < CHUNK; ly++) {
-        if (c.vIn[(lx - 1) * CHUNK + ly] === 1) {
-          wallParts.push(wallBox(CELL, 0, (ox + lx) * CELL, (oz + ly) * CELL, (oz + ly + 1) * CELL));
+        if (world.wallV(ox, oz + ly, level) === 1) {
+          parts.push(wallBox(CELL, 0, ox * CELL, (oz + ly) * CELL, (oz + ly + 1) * CELL));
         }
       }
-    }
-    for (let ly = 1; ly < CHUNK; ly++) {
       for (let lx = 0; lx < CHUNK; lx++) {
-        if (c.hIn[(ly - 1) * CHUNK + lx] === 1) {
-          wallParts.push(wallBox(CELL, 1, (oz + ly) * CELL, (ox + lx) * CELL, (ox + lx + 1) * CELL));
+        if (world.wallH(ox + lx, oz, level) === 1) {
+          parts.push(wallBox(CELL, 1, oz * CELL, (ox + lx) * CELL, (ox + lx + 1) * CELL));
+        }
+      }
+      for (let py = 0; py < CHUNK; py++) {
+        for (let px = 0; px < CHUNK; px++) {
+          if (c.pillars[py * CHUNK + px] === 1) {
+            const g = new THREE.BoxGeometry(PILLAR, WALL_H, PILLAR);
+            tinted(g, 0.95 + Math.random() * 0.1);
+            g.translate((ox + px + 0.5) * CELL, WALL_H / 2, (oz + py + 0.5) * CELL);
+            parts.push(g);
+          }
         }
       }
     }
-    // Boundary lines owned by this chunk (west and north), so neighbours
-    // never double-build the same line.
-    for (let ly = 0; ly < CHUNK; ly++) {
-      if (world.wallV(ox, oz + ly, P) === 1) {
-        wallParts.push(wallBox(CELL, 0, ox * CELL, (oz + ly) * CELL, (oz + ly + 1) * CELL));
-      }
-    }
-    for (let lx = 0; lx < CHUNK; lx++) {
-      if (world.wallH(ox + lx, oz, P) === 1) {
-        wallParts.push(wallBox(CELL, 1, oz * CELL, (ox + lx) * CELL, (ox + lx + 1) * CELL));
-      }
-    }
-    for (let py = 0; py < CHUNK; py++) {
-      for (let px = 0; px < CHUNK; px++) {
-        if (c.pillars[py * CHUNK + px] === 1) {
-          const g = new THREE.BoxGeometry(PILLAR, WALL_H, PILLAR);
-          tinted(g, 0.95 + Math.random() * 0.1);
-          g.translate((ox + px + 0.5) * CELL, WALL_H / 2, (oz + py + 0.5) * CELL);
-          wallParts.push(g);
-        }
-      }
+    return parts;
+  }
+  function addWalls(level: number, list: ChunkData[], into: THREE.Group): void {
+    const parts = wallsFor(level, list);
+    const geo = mergeGeometries(parts);
+    for (const p of parts) p.dispose();
+    if (geo !== null) {
+      track(geo);
+      into.add(new THREE.Mesh(geo, mats.wall));
     }
   }
-  const wallGeo = mergeGeometries(wallParts);
-  if (wallGeo !== null) {
-    track(wallGeo);
-    lvl.add(new THREE.Mesh(wallGeo, mats.wall));
-  }
-  for (const p of wallParts) p.dispose();
+  addWalls(P, chunks, lvl);
+  const belowChunks = cols.map((c) => c.below).filter((c): c is ChunkData => c !== null);
+  const aboveChunks = cols.map((c) => c.above).filter((c): c is ChunkData => c !== null);
+  addWalls(P - 1, belowChunks, lvlBelow);
+  addWalls(P + 1, aboveChunks, lvlAbove);
 
   // --- Floor + ceiling: per-chunk subdivided planes with WORLD-space uvs
   // (the pattern can never shift when the active window moves) and stain
@@ -534,47 +572,73 @@ export function buildActiveWorld(
   }
   for (const p of ceilParts) p.dispose();
 
-  // --- Fluorescent fixtures: instanced frames + panels.
-  const specs: FixtureSpec[] = [];
-  for (const c of chunks) specs.push(...c.fixtures);
-  // One fixture over each shaft landing that this level renders: the bottom
-  // landing of a departing shaft, and the top landing of an arriving one, so
-  // the flight is lit from its own end instead of being a dark slot.
-  for (const col of cols) {
-    const add = (s: StairSpec, top: boolean): void => {
-      const f = stairFootprint(s);
-      const zc = (f.z0 + f.z1) / 2;
-      const xc = (f.x0 + f.x1) / 2;
-      const up = s.dir === 1;
-      specs.push({
-        x: s.axis === 0 ? (up ? (top ? f.x1 - 0.5 : f.x0 + 0.5) : (top ? f.x0 + 0.5 : f.x1 - 0.5)) : xc,
-        z: s.axis === 0 ? zc : (up ? (top ? f.z1 - 0.5 : f.z0 + 0.5) : (top ? f.z0 + 0.5 : f.z1 - 0.5)),
-        lit: true, flicker: false, dying: false, phase: 0, alongX: s.axis === 0,
-      });
-    };
-    if (col.cur.stair !== null) add(col.cur.stair, false);
-    if (col.below !== null && col.below.stair !== null) add(col.below.stair, true);
-  }
+  // --- Fluorescent fixtures: instanced frames + panels, per level. One
+  // fixture over each shaft landing (bottom of a departing shaft, top of an
+  // arriving one) so every flight is lit from its own end.
+  const fixtures: Fixture[] = [];
   const frameGeo = track(new THREE.BoxGeometry(1.26, 0.07, 0.66));
   const panelGeo = track(new THREE.PlaneGeometry(1.2, 0.6));
   panelGeo.rotateX(Math.PI / 2);
-  const frames = new THREE.InstancedMesh(frameGeo, mats.frame, specs.length);
-  const panels = new THREE.InstancedMesh(panelGeo, mats.panel, specs.length);
-  const fixtures: Fixture[] = [];
   const rq = new THREE.Quaternion();
-  specs.forEach((s, i) => {
-    rq.setFromAxisAngle(up, s.alongX ? 0 : Math.PI / 2);
-    mat4.compose(v1.set(s.x, WALL_H - 0.035, s.z), rq, scale1);
-    frames.setMatrixAt(i, mat4);
-    mat4.compose(v1.set(s.x, WALL_H - 0.075, s.z), rq, scale1);
-    panels.setMatrixAt(i, mat4);
-    fixtures.push({ spec: s, instance: i, level: 1 });
-    panels.setColorAt(i, s.lit ? tmpColor.setRGB(1.55, 1.5, 1.32) : tmpColor.setRGB(0.06, 0.06, 0.055));
-  });
-  frames.instanceMatrix.needsUpdate = true;
-  panels.instanceMatrix.needsUpdate = true;
-  if (panels.instanceColor !== null) panels.instanceColor.needsUpdate = true;
-  lvl.add(frames, panels);
+  function makeFixtures(
+    list: ChunkData[], extra: FixtureSpec[], into: THREE.Group, floor: number, level: number,
+  ): THREE.InstancedMesh {
+    const specs = [...extra];
+    for (const c of list) {
+      const h = arriveHole(c, level);
+      for (const f of c.fixtures) {
+        if (!inHole(h, f.x, f.z, 0.3)) specs.push(f);
+      }
+    }
+    const frames = new THREE.InstancedMesh(frameGeo, mats.frame, specs.length);
+    const panels = new THREE.InstancedMesh(panelGeo, mats.panel, specs.length);
+    specs.forEach((s, i) => {
+      rq.setFromAxisAngle(up, s.alongX ? 0 : Math.PI / 2);
+      mat4.compose(v1.set(s.x, WALL_H - 0.035, s.z), rq, scale1);
+      frames.setMatrixAt(i, mat4);
+      mat4.compose(v1.set(s.x, WALL_H - 0.075, s.z), rq, scale1);
+      panels.setMatrixAt(i, mat4);
+      fixtures.push({ spec: s, instance: i, level: 1, floor, mesh: panels });
+      panels.setColorAt(i, s.lit ? tmpColor.setRGB(1.55, 1.5, 1.32) : tmpColor.setRGB(0.06, 0.06, 0.055));
+    });
+    frames.instanceMatrix.needsUpdate = true;
+    panels.instanceMatrix.needsUpdate = true;
+    if (panels.instanceColor !== null) panels.instanceColor.needsUpdate = true;
+    into.add(frames, panels);
+    return panels;
+  }
+  const landingSpec = (s: StairSpec, top: boolean): FixtureSpec => {
+    const f = stairFootprint(s);
+    const zc = (f.z0 + f.z1) / 2;
+    const xc = (f.x0 + f.x1) / 2;
+    const up = s.dir === 1;
+    return {
+      x: s.axis === 0 ? (up ? (top ? f.x1 - 0.5 : f.x0 + 0.5) : (top ? f.x0 + 0.5 : f.x1 - 0.5)) : xc,
+      z: s.axis === 0 ? zc : (up ? (top ? f.z1 - 0.5 : f.z0 + 0.5) : (top ? f.z0 + 0.5 : f.z1 - 0.5)),
+      lit: true, flicker: false, dying: false, phase: 0, alongX: s.axis === 0,
+    };
+  };
+  const extraFor = (l: number): FixtureSpec[] => {
+    const out: FixtureSpec[] = [];
+    for (const col of cols) {
+      const s = col.cur.stair;
+      if (s !== null && l === P) out.push(landingSpec(s, false));
+      if (col.below !== null && col.below.stair !== null) {
+        if (l === P) out.push(landingSpec(col.below.stair, true));
+        if (l === P - 1) out.push(landingSpec(col.below.stair, false));
+      }
+      if (col.below2 !== null && col.below2.stair !== null && l === P - 1) {
+        out.push(landingSpec(col.below2.stair, true));
+      }
+      if (col.above !== null && col.above.stair !== null && l === P + 1) {
+        out.push(landingSpec(col.above.stair, false));
+      }
+    }
+    return out;
+  };
+  makeFixtures(belowChunks, extraFor(P - 1), lvlBelow, P - 1, P - 1);
+  makeFixtures(aboveChunks, extraFor(P + 1), lvlAbove, P + 1, P + 1);
+  const panels = makeFixtures(chunks, extraFor(P), lvl, P, P);
 
   // --- String lights: rubber cord tubes, sockets at every bulb, bulbs.
   const bulbPos: THREE.Vector3[] = [];
@@ -596,7 +660,9 @@ export function buildActiveWorld(
     };
   };
   for (const c of chunks) {
+    const hArr = arriveHole(c, P);
     for (const s of c.strings) {
+      if (inHole(hArr, s.x, s.z, 0.8)) continue;
       // Cord ends tie off in a screw-in ceiling hook, so yTop sits at the
       // hook's loop, not floating below the ceiling.
       const yTop = WALL_H - 0.058;
@@ -708,7 +774,9 @@ export function buildActiveWorld(
   const ribbonParts: THREE.BufferGeometry[] = [];
   const paperRng = rngOf(0x9e3779b9);
   for (const c of chunks) {
+    const hArr = arriveHole(c, P);
     for (const p of c.presents) {
+      if (inHole(hArr, p.x, p.z, 0.5)) continue;
       const box = new THREE.BoxGeometry(p.w, p.h, p.d);
       setGeoColor(box, p.col[0], p.col[1], p.col[2]);
       // One atlas quadrant per present; big faces tile the pattern, small
@@ -776,6 +844,8 @@ export function buildActiveWorld(
   const sprigE = new THREE.Euler();
   for (const c of chunks) {
     if (c.tree === null) continue;
+    const hArr = arriveHole(c, P);
+    if (inHole(hArr, c.tree.x, c.tree.z, 1.4)) continue;
     const t = c.tree;
     const rng = rngOf(Math.imul(Math.floor(t.x * 7) + 3, 2654435761) ^ Math.imul(Math.floor(t.z * 7) + 5, 40503));
     const trunk = new THREE.CylinderGeometry(0.07, 0.1, 0.5, 10);
@@ -1037,6 +1107,9 @@ export function buildActiveWorld(
     if (col.below !== null && col.below.stair !== null) {
       shaftGeos(col.below.stair, P - 1, stepParts, shaftWallParts, curbParts, trimParts, garlandMats);
     }
+    if (col.above !== null && col.above.stair !== null) {
+      shaftGeos(col.above.stair, P + 1, stepParts, shaftWallParts, curbParts, trimParts, garlandMats);
+    }
     // Slab-edge fascia around every rendered hole: without it the 0.28 m gap
     // between a ceiling plane and the floor plane above is an open slot, and
     // at mid-flight (eye above the 2.7 m shaft walls) you look straight
@@ -1064,6 +1137,7 @@ export function buildActiveWorld(
     if (col.below2 !== null && col.below2.stair !== null) fascia(stairHole(col.below2.stair), P - 2);
     if (col.below !== null && col.below.stair !== null) fascia(stairHole(col.below.stair), P - 1);
     if (col.cur.stair !== null) fascia(stairHole(col.cur.stair), P);
+    if (col.above !== null && col.above.stair !== null) fascia(stairHole(col.above.stair), P + 1);
   }
   if (stepParts.length > 0) {
     const merged = mergeGeometries(stepParts);
@@ -1130,6 +1204,7 @@ export function buildActiveWorld(
 
 /** Flicker: rewrite lit panels' instance colours; returns nothing. */
 export function updateFlicker(built: BuiltWorld, t: number): void {
+  const touched = new Set<THREE.InstancedMesh>();
   for (const f of built.fixtures) {
     const s = f.spec;
     if (!s.lit) continue;
@@ -1144,7 +1219,10 @@ export function updateFlicker(built: BuiltWorld, t: number): void {
       }
     }
     f.level = level;
-    built.panelMesh.setColorAt(f.instance, tmpColor.setRGB(1.55 * level, 1.5 * level, 1.32 * level));
+    f.mesh.setColorAt(f.instance, tmpColor.setRGB(1.55 * level, 1.5 * level, 1.32 * level));
+    touched.add(f.mesh);
   }
-  if (built.panelMesh.instanceColor !== null) built.panelMesh.instanceColor.needsUpdate = true;
+  for (const m of touched) {
+    if (m.instanceColor !== null) m.instanceColor.needsUpdate = true;
+  }
 }

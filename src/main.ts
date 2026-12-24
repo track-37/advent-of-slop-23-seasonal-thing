@@ -231,7 +231,7 @@ function updateLightPool(): void {
       l.intensity = 0;
       return;
     }
-    l.position.set(s.f.spec.x, WALL_H - 0.3 + (built?.level ?? 0) * LEVEL_H, s.f.spec.z);
+    l.position.set(s.f.spec.x, WALL_H - 0.3 + s.f.floor * LEVEL_H, s.f.spec.z);
     l.intensity = 9 * s.f.level;
     const prev = prevLevel.get(s.i) ?? 1;
     if (prev > 0.5 && s.f.level < 0.5 && s.d2 < 64) sound.flickerBuzz(true);
