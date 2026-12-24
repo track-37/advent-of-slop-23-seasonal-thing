@@ -125,6 +125,36 @@ run on low-end phones.
   0.3 m, clearcoated plastic.
 - Still ~11-20 draw calls: everything merges or instances per material.
 
+## Stacked levels and stairs (rounds 17-19)
+
+Levels stack infinitely up and down (floor-to-floor 2.98 m = 2.7 m clear +
+0.28 m slab). Each level carves **its own maze** (the level is in the chunk
+seed), connected by enclosed two-cell stair shafts at ~33% of chunks: the
+shaft is its own walled tower, so stairs always connect regardless of each
+level's maze. A shaft = 17 risers of 0.175 m over a 4.8 m run with 1 m
+landings, a hole in the upper slab over the flight, a curb across the far
+end of that hole, doorways at each level's open end.
+
+- **Carpentry**: treads with a down-flight nosing overhang, recessed risers,
+  two sloped stringers — all in a procedural dark-oak texture (grain streaks,
+  cathedral figure, ray flecks, Sobel normal, roughness variation) with a
+  thin clearcoat for the varnish sheen. Ivory rim trim boards around the
+  upper hole, door casings and heads.
+- **Handrails** on 0/1/2 sides per stairwell (random mask): oak posts along
+  the nosing line, taller newels, sloped top rail following the pitch; rails
+  push the player. **Evergreen garland**: instanced sprig cards — the same
+  alpha-tested needle texture as the trees — draped over each rail every
+  ~0.5 m, stems along the rail, tips drooping.
+- **Movement**: the player's feet follow a height field — the floor of the
+  current level, or the flight ramp inside a shaft hole (the ramp closest to
+  the current y wins, so stacked shafts never fight). Level changes rebuild
+  the active window; the cache holds four levels per column so looking
+  through any hole never shows void (four slab planes per column: this
+  floor, the floor below, this ceiling, the ceiling above, each with its own
+  hole).
+- **Light**: one fixture over each rendered shaft landing, so the flight is
+  lit from its own end.
+
 ## Performance on low-end devices
 
 Measured headless (Chromium + SwiftShader — a *software* rasteriser, i.e. a
@@ -135,6 +165,17 @@ Playwright, 300-frame rAF samples after a 2.5 s warm-up:
 | --- | --- | --- | --- | --- |
 | 1280×800 desktop | ~113 ms | ~150 ms | 8 | ~90–100 k |
 | 390×844 mobile portrait | ~34 ms | ~50 ms | 8 | ~90–100 k |
+
+Round 20 re-measure with levels + stairs in the window (worst-case view,
+standing in a stair hall):
+
+| viewport | ema frame | true frame gap | draw calls | triangles |
+| --- | --- | --- | --- | --- |
+| 1280×800 desktop | ~84–100 ms | up to ~250 ms | 19 | ~326 k |
+| 390×844 mobile portrait | ~96–100 ms | up to ~250 ms | 25 | ~334 k |
+
+(The ema clamps at 100 ms, so the true gap under full SwiftShader load is
+worse; a real phone GPU rasterises this scene in single-digit ms.)
 
 Read that as "the CPU-only rasteriser manages ~9 fps at desktop size and ~29
 fps at phone size on a scene that costs a real GPU almost nothing": the budget
@@ -152,8 +193,9 @@ that protects a weak phone's fill rate.
   No shadow maps anywhere.
 - **Fog caps the draw distance** at ~27 m, so the maze never overdraws.
 - **Adaptive resolution**: a frame-time EMA walks the pixel ratio through
-  five steps (1 → 0.46× base) down and back up; verified live — under
-  sustained ~90 ms frames it stepped to 0.85× and back. Base pixel ratio is
+  five steps (1 → 0.46× base) down and back up; the step window is ~90
+  frames (a few seconds on real hardware; ~20 s under SwiftShader's 4 fps
+  floor, which is why headless runs show 1.0×). Base pixel ratio is
   capped at 1.3 on coarse pointers, 1.75 on desktop.
 - Canvas sizing comes from `clientWidth/Height` + a `ResizeObserver` (never
   `innerHeight` — the mobile 100vh lesson), and the rAF body is wrapped in
@@ -171,7 +213,7 @@ into the hum). No assets, no network calls, no runtime dependencies beyond
 three.js.
 
 Tokens (session `ses_d5ed91154ffe1m5fMnZ4Hd5w9q`, as of the final push):
-14,272,359 in / 158,623 out / 179,055 reasoning / 59,086,488 cache-read.
+22,519,847 in / 239,419 out / 282,201 reasoning / 81,238,588 cache-read.
 
 ## Sources
 
@@ -184,7 +226,13 @@ Tokens (session `ses_d5ed91154ffe1m5fMnZ4Hd5w9q`, as of the final push):
 - three.js: [tone mapping](https://threejs.org/docs/#api/en/constants/Renderer),
   [InstancedMesh](https://threejs.org/docs/#api/en/objects/InstancedMesh),
   [MeshPhysicalMaterial](https://threejs.org/docs/#api/en/materials/MeshPhysicalMaterial)
-  (clearcoat / sheen / transmission trade-offs)
+  (clearcoat / sheen / transmission trade-offs),
+  [ExtrudeGeometry](https://threejs.org/docs/#api/en/geometries/ExtrudeGeometry)
+  and [LatheGeometry](https://threejs.org/docs/#api/en/geometries/LatheGeometry)
+  (moulded rail profiles / turned balusters — consulted for the stair
+  carpentry; merged boxes won at this scale),
+  wood PBR recipe: grain map + Sobel normal + roughness variation + thin
+  clearcoat for varnish sheen
 
 ## Commands
 
