@@ -442,20 +442,53 @@ export function buildActiveWorld(
   lvlAbove.position.y = LEVEL_H;
   lvl.add(lvlAbove);
 
-  // --- Decor must not float over the arriving shaft's floor hole: the hole
-  // belongs to the level-below shaft, which this level's chunk data does not
-  // know about, so suppress fixtures/strings/presents/trees over it here.
-  const colOf = new Map<string, ColData>();
-  for (const col of cols) colOf.set(`${col.cur.cx},${col.cur.cy}`, col);
+  // Shafts are NODES: each one clears its footprint of maze walls at every
+  // level its void passes through, and clears its hole rects of decor at
+  // every level. The maps are keyed per chunk-column and level.
   type Rect = { x0: number; z0: number; x1: number; z1: number };
-  const arriveHole = (c: ChunkData, level: number): Rect | null => {
-    const col = colOf.get(`${c.cx},${c.cy}`);
-    if (col === undefined) return null;
-    const s = level === P ? col.below?.stair : level === P - 1 ? col.below2?.stair : col.cur.stair;
-    return s === undefined || s === null ? null : stairHole(s);
+  const voidMap = new Map<string, Rect[]>();
+  const holeMap = new Map<string, Rect[]>();
+  const pushRect = (map: Map<string, Rect[]>, cx: number, cy: number, l: number, r: Rect): void => {
+    const k = `${cx},${cy},${l}`;
+    const arr = map.get(k);
+    if (arr === undefined) map.set(k, [r]);
+    else arr.push(r);
   };
-  const inHole = (h: Rect | null, x: number, z: number, m: number): boolean =>
-    h !== null && x > h.x0 - m && x < h.x1 + m && z > h.z0 - m && z < h.z1 + m;
+  for (const col of cols) {
+    const pairs: Array<[StairSpec | null | undefined, number]> = [
+      [col.below2 === null ? null : col.below2.stair, P - 2],
+      [col.below === null ? null : col.below.stair, P - 1],
+      [col.cur.stair, P],
+      [col.above === null ? null : col.above.stair, P + 1],
+    ];
+    for (const [s, lB] of pairs) {
+      if (s === null || s === undefined) continue;
+      const cx = col.cur.cx;
+      const cy = col.cur.cy;
+      pushRect(voidMap, cx, cy, lB, stairFootprint(s));
+      pushRect(voidMap, cx, cy, lB + 1, stairFootprint(s));
+      pushRect(holeMap, cx, cy, lB, stairHole(s));
+      pushRect(holeMap, cx, cy, lB + 1, stairHole(s));
+    }
+  }
+  const cellInVoid = (gx: number, gy: number, level: number): boolean => {
+    const rects = voidMap.get(`${Math.floor(gx / CHUNK)},${Math.floor(gy / CHUNK)},${level}`);
+    if (rects === undefined) return false;
+    for (const r of rects) {
+      if (gx * CELL < r.x1 && (gx + 1) * CELL > r.x0 && gy * CELL < r.z1 && (gy + 1) * CELL > r.z0) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const inHoles = (c: ChunkData, level: number, x: number, z: number, m: number): boolean => {
+    const rects = holeMap.get(`${c.cx},${c.cy},${level}`);
+    if (rects === undefined) return false;
+    for (const h of rects) {
+      if (x > h.x0 - m && x < h.x1 + m && z > h.z0 - m && z < h.z1 + m) return true;
+    }
+    return false;
+  };
 
   function wallsFor(level: number, list: ChunkData[]): THREE.BufferGeometry[] {
     const parts: THREE.BufferGeometry[] = [];
@@ -464,14 +497,16 @@ export function buildActiveWorld(
       const oz = c.cy * CHUNK;
       for (let lx = 1; lx < CHUNK; lx++) {
         for (let ly = 0; ly < CHUNK; ly++) {
-          if (c.vIn[(lx - 1) * CHUNK + ly] === 1) {
+          if (c.vIn[(lx - 1) * CHUNK + ly] === 1
+            && !cellInVoid(ox + lx - 1, oz + ly, level) && !cellInVoid(ox + lx, oz + ly, level)) {
             parts.push(wallBox(CELL, 0, (ox + lx) * CELL, (oz + ly) * CELL, (oz + ly + 1) * CELL));
           }
         }
       }
       for (let ly = 1; ly < CHUNK; ly++) {
         for (let lx = 0; lx < CHUNK; lx++) {
-          if (c.hIn[(ly - 1) * CHUNK + lx] === 1) {
+          if (c.hIn[(ly - 1) * CHUNK + lx] === 1
+            && !cellInVoid(ox + lx, oz + ly - 1, level) && !cellInVoid(ox + lx, oz + ly, level)) {
             parts.push(wallBox(CELL, 1, (oz + ly) * CELL, (ox + lx) * CELL, (ox + lx + 1) * CELL));
           }
         }
@@ -479,18 +514,20 @@ export function buildActiveWorld(
       // Boundary lines owned by this chunk (west and north), so neighbours
       // never double-build the same line.
       for (let ly = 0; ly < CHUNK; ly++) {
-        if (world.wallV(ox, oz + ly, level) === 1) {
+        if (world.wallV(ox, oz + ly, level) === 1
+          && !cellInVoid(ox - 1, oz + ly, level) && !cellInVoid(ox, oz + ly, level)) {
           parts.push(wallBox(CELL, 0, ox * CELL, (oz + ly) * CELL, (oz + ly + 1) * CELL));
         }
       }
       for (let lx = 0; lx < CHUNK; lx++) {
-        if (world.wallH(ox + lx, oz, level) === 1) {
+        if (world.wallH(ox + lx, oz, level) === 1
+          && !cellInVoid(ox + lx, oz - 1, level) && !cellInVoid(ox + lx, oz, level)) {
           parts.push(wallBox(CELL, 1, oz * CELL, (ox + lx) * CELL, (ox + lx + 1) * CELL));
         }
       }
       for (let py = 0; py < CHUNK; py++) {
         for (let px = 0; px < CHUNK; px++) {
-          if (c.pillars[py * CHUNK + px] === 1) {
+          if (c.pillars[py * CHUNK + px] === 1 && !cellInVoid(ox + px, oz + py, level)) {
             const g = new THREE.BoxGeometry(PILLAR, WALL_H, PILLAR);
             tinted(g, 0.95 + Math.random() * 0.1);
             g.translate((ox + px + 0.5) * CELL, WALL_H / 2, (oz + py + 0.5) * CELL);
@@ -585,9 +622,8 @@ export function buildActiveWorld(
   ): THREE.InstancedMesh {
     const specs = [...extra];
     for (const c of list) {
-      const h = arriveHole(c, level);
       for (const f of c.fixtures) {
-        if (!inHole(h, f.x, f.z, 0.3)) specs.push(f);
+        if (!inHoles(c, level, f.x, f.z, 0.3)) specs.push(f);
       }
     }
     const frames = new THREE.InstancedMesh(frameGeo, mats.frame, specs.length);
@@ -660,9 +696,8 @@ export function buildActiveWorld(
     };
   };
   for (const c of chunks) {
-    const hArr = arriveHole(c, P);
     for (const s of c.strings) {
-      if (inHole(hArr, s.x, s.z, 0.8)) continue;
+      if (inHoles(c, P, s.x, s.z, 0.8)) continue;
       // Cord ends tie off in a screw-in ceiling hook, so yTop sits at the
       // hook's loop, not floating below the ceiling.
       const yTop = WALL_H - 0.058;
@@ -774,9 +809,8 @@ export function buildActiveWorld(
   const ribbonParts: THREE.BufferGeometry[] = [];
   const paperRng = rngOf(0x9e3779b9);
   for (const c of chunks) {
-    const hArr = arriveHole(c, P);
     for (const p of c.presents) {
-      if (inHole(hArr, p.x, p.z, 0.5)) continue;
+      if (inHoles(c, P, p.x, p.z, 0.5)) continue;
       const box = new THREE.BoxGeometry(p.w, p.h, p.d);
       setGeoColor(box, p.col[0], p.col[1], p.col[2]);
       // One atlas quadrant per present; big faces tile the pattern, small
@@ -844,8 +878,7 @@ export function buildActiveWorld(
   const sprigE = new THREE.Euler();
   for (const c of chunks) {
     if (c.tree === null) continue;
-    const hArr = arriveHole(c, P);
-    if (inHole(hArr, c.tree.x, c.tree.z, 1.4)) continue;
+    if (inHoles(c, P, c.tree.x, c.tree.z, 1.4)) continue;
     const t = c.tree;
     const rng = rngOf(Math.imul(Math.floor(t.x * 7) + 3, 2654435761) ^ Math.imul(Math.floor(t.z * 7) + 5, 40503));
     const trunk = new THREE.CylinderGeometry(0.07, 0.1, 0.5, 10);
