@@ -64,7 +64,12 @@ const mats = {
   ceil: new THREE.MeshStandardMaterial({ map: ceilingTex, roughness: 0.9, metalness: 0, vertexColors: true }),
   frame: new THREE.MeshStandardMaterial({ color: 0x77776d, roughness: 0.45, metalness: 0.55 }),
   panel: new THREE.MeshBasicMaterial({ toneMapped: true }),
-  bulb: new THREE.MeshBasicMaterial({ toneMapped: true }),
+  // Bulb = tiny bright filament speck inside a clear colored glass case.
+  bulbGlass: new THREE.MeshPhysicalMaterial({
+    transparent: true, opacity: 0.32, roughness: 0.12, metalness: 0,
+    clearcoat: 1, clearcoatRoughness: 0.08, depthWrite: false,
+  }),
+  bulbCore: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.9, 1.2), toneMapped: true }),
   needle: new THREE.MeshStandardMaterial({
     map: needleTex.map, normalMap: needleTex.normalMap, roughnessMap: needleTex.roughnessMap,
     roughness: 1, metalness: 0,

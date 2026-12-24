@@ -126,7 +126,7 @@ export function buildActiveWorld(
   chunks: ChunkData[],
   mats: {
     wall: THREE.Material; floor: THREE.Material; ceil: THREE.Material;
-    frame: THREE.Material; panel: THREE.Material; bulb: THREE.Material;
+    frame: THREE.Material; panel: THREE.Material; bulbGlass: THREE.Material; bulbCore: THREE.Material;
     needle: THREE.Material; sprig: THREE.Material; paper: THREE.Material; ribbon: THREE.Material;
     cord: THREE.Material; socket: THREE.Material; plastic: THREE.Material; glass: THREE.Material;
     bark: THREE.Material; star: THREE.Material;
@@ -334,15 +334,23 @@ export function buildActiveWorld(
     group.add(sockets);
   }
   const bulbGeo = track(new THREE.SphereGeometry(0.035, 8, 6));
-  const bulbs = new THREE.InstancedMesh(bulbGeo, mats.bulb, bulbPos.length);
+  const bulbs = new THREE.InstancedMesh(bulbGeo, mats.bulbGlass, bulbPos.length);
+  const coreGeo = track(new THREE.SphereGeometry(0.016, 6, 4));
+  const cores = new THREE.InstancedMesh(coreGeo, mats.bulbCore, bulbPos.length);
   bulbPos.forEach((p, i) => {
     mat4.makeTranslation(p.x, p.y, p.z);
     bulbs.setMatrixAt(i, mat4);
     bulbs.setColorAt(i, bulbCol[i]!);
+    cores.setMatrixAt(i, mat4);
   });
   bulbs.instanceMatrix.needsUpdate = true;
   if (bulbs.instanceColor !== null) bulbs.instanceColor.needsUpdate = true;
-  group.add(bulbs);
+  cores.instanceMatrix.needsUpdate = true;
+  // Opaque filament first, then the transparent case over it (no depth write
+  // so the speck shows through the glass).
+  cores.renderOrder = 0;
+  bulbs.renderOrder = 2;
+  group.add(cores, bulbs);
 
   // --- Presents: printed paper (atlas UVs, tinted per box) + satin ribbon.
   const paperParts: THREE.BufferGeometry[] = [];
