@@ -148,10 +148,14 @@ end of that hole, doorways at each level's open end.
 - **Movement**: the player's feet follow a height field — the floor of the
   current level, or the flight ramp inside a shaft hole (the ramp closest to
   the current y wins, so stacked shafts never fight). Level changes rebuild
-  the active window; the cache holds four levels per column so looking
-  through any hole never shows void (four slab planes per column: this
-  floor, the floor below, this ceiling, the ceiling above, each with its own
-  hole).
+  the active window; the cache holds four levels per column and six slab
+  planes per column (this floor, the floor below, the ceiling of the level
+  below, the floor of the level above, this ceiling, the ceiling above, each
+  with its own hole) or every hole shows void or a floating fixture beyond
+  it. Doorways are climb-direction aware (the open end flips with `dir`),
+  and the perimeter wall boxes extend half a thickness past the footprint
+  corners so the outer quadrant between perpendicular boxes is never
+  see-through.
 - **Light**: one fixture over each rendered shaft landing, so the flight is
   lit from its own end.
 

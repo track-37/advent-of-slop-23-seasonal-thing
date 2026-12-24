@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  CELL, CHUNK, WALL_H, WALL_T, PILLAR, LEVEL_H, STAIR_LANDING, STAIR_RUN, STAIR_WIDTH,
+  CELL, CHUNK, WALL_H, WALL_T, PILLAR, LEVEL_H, SLAB, STAIR_LANDING, STAIR_RUN, STAIR_WIDTH,
   STAIR_STEPS, hash2, stairFootprint, stairHole,
   type ChunkData, type FixtureSpec, type StairSpec, type World,
 } from './world';
@@ -315,14 +315,16 @@ function shaftGeos(
       const upperEndX = up ? f.x1 : f.x0;
       // Doorway end at this level: jambs + header above the opening.
       const endX = upperEnd ? upperEndX : lowerEnd;
-      wall(1, endX, f.z0, zc - door, y);
-      wall(1, endX, zc + door, f.z1, y);
+      // End walls extend half a thickness past the footprint so the outer
+      // corner quadrant between long-side and end boxes is never see-through.
+      wall(1, endX, f.z0 - WALL_T / 2, zc - door, y);
+      wall(1, endX, zc + door, f.z1 + WALL_T / 2, y);
       const headerG = box(WALL_T, WALL_H - DOOR, door * 2, endX, ly + DOOR + (WALL_H - DOOR) / 2, zc);
       tinted(headerG, 0.95);
       walls.push(headerG);
       // The other end is solid.
       const otherX = upperEnd ? lowerEnd : upperEndX;
-      wall(1, otherX, f.z0, f.z1, y);
+      wall(1, otherX, f.z0 - WALL_T / 2, f.z1 + WALL_T / 2, y);
       // Casing at the doorway: jambs + head.
       const casing = (cz: number): void => {
         const g = new THREE.BoxGeometry(0.05, DOOR, 0.1);
@@ -342,13 +344,13 @@ function shaftGeos(
       const lowerEnd = up ? f.z0 : f.z1;
       const upperEndZ = up ? f.z1 : f.z0;
       const endZ = upperEnd ? upperEndZ : lowerEnd;
-      wall(0, endZ, f.x0, xc - door, y);
-      wall(0, endZ, xc + door, f.x1, y);
+      wall(0, endZ, f.x0 - WALL_T / 2, xc - door, y);
+      wall(0, endZ, xc + door, f.x1 + WALL_T / 2, y);
       const headerZ = box(door * 2, WALL_H - DOOR, WALL_T, xc, ly + DOOR + (WALL_H - DOOR) / 2, endZ);
       tinted(headerZ, 0.95);
       walls.push(headerZ);
       const otherZ = upperEnd ? lowerEnd : upperEndZ;
-      wall(0, otherZ, f.x0, f.x1, y);
+      wall(0, otherZ, f.x0 - WALL_T / 2, f.x1 + WALL_T / 2, y);
       const casing = (cx: number): void => {
         const g = new THREE.BoxGeometry(0.1, DOOR, 0.05);
         setGeoColor(g, 0.8, 0.78, 0.74);
@@ -500,6 +502,11 @@ export function buildActiveWorld(
     const layers: Array<[number, { x0: number; z0: number; x1: number; z1: number } | null, boolean]> = [
       [0, col.below !== null && col.below.stair !== null ? stairHole(col.below.stair) : null, false],
       [-LEVEL_H, col.below2 !== null && col.below2.stair !== null ? stairHole(col.below2.stair) : null, false],
+      // Ceiling of the level below (seen looking down the arriving hole) and
+      // floor of the level above (seen looking up the departing hole): without
+      // these two planes every hole showed through to the void beyond.
+      [-SLAB, col.below !== null && col.below.stair !== null ? stairHole(col.below.stair) : null, true],
+      [LEVEL_H, col.above !== null && col.above.stair !== null ? stairHole(col.above.stair) : null, false],
       [WALL_H, c.stair !== null ? stairHole(c.stair) : null, true],
       [WALL_H + LEVEL_H, col.above !== null && col.above.stair !== null ? stairHole(col.above.stair) : null, true],
     ];

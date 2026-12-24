@@ -472,19 +472,21 @@ export class World {
           const s1 = STAIR_LANDING + STAIR_RUN;
           if (s.axis === 0) {
             const zc = (f.z0 + f.z1) / 2;
+            const lowerX = s.dir === 1 ? f.x0 : f.x1;
+            const upperX = s.dir === 1 ? f.x1 : f.x0;
             // Long sides (planes at z), solid at both levels.
             this.pushSegment(pos, 1, f.z0, f.x0, f.x1, minD);
             this.pushSegment(pos, 1, f.z1, f.x0, f.x1, minD);
             // End walls (planes at x): doorway on the lower level's end only.
-            if (onUpper) this.pushSegment(pos, 0, f.x0, f.z0, f.z1, minD);
+            if (onUpper) this.pushSegment(pos, 0, lowerX, f.z0, f.z1, minD);
             else {
-              this.pushSegment(pos, 0, f.x0, f.z0, zc - door, minD);
-              this.pushSegment(pos, 0, f.x0, zc + door, f.z1, minD);
+              this.pushSegment(pos, 0, lowerX, f.z0, zc - door, minD);
+              this.pushSegment(pos, 0, lowerX, zc + door, f.z1, minD);
             }
             if (onUpper) {
-              this.pushSegment(pos, 0, f.x1, f.z0, zc - door, minD);
-              this.pushSegment(pos, 0, f.x1, zc + door, f.z1, minD);
-            } else this.pushSegment(pos, 0, f.x1, f.z0, f.z1, minD);
+              this.pushSegment(pos, 0, upperX, f.z0, zc - door, minD);
+              this.pushSegment(pos, 0, upperX, zc + door, f.z1, minD);
+            } else this.pushSegment(pos, 0, upperX, f.z0, f.z1, minD);
             // Handrails along the flight sides (planes at z).
             const x0 = s.dir === 1 ? f.x0 + s0 : f.x1 - s1;
             const x1 = s.dir === 1 ? f.x0 + s1 : f.x1 - s0;
@@ -492,19 +494,21 @@ export class World {
             if ((s.mask & 2) !== 0) this.pushSegment(pos, 1, zc + off, x0, x1, minD);
           } else {
             const xc = (f.x0 + f.x1) / 2;
+            const lowerZ = s.dir === 1 ? f.z0 : f.z1;
+            const upperZ = s.dir === 1 ? f.z1 : f.z0;
             // Long sides (planes at x), solid at both levels.
             this.pushSegment(pos, 0, f.x0, f.z0, f.z1, minD);
             this.pushSegment(pos, 0, f.x1, f.z0, f.z1, minD);
             // End walls (planes at z): doorway on the lower level's end only.
-            if (onUpper) this.pushSegment(pos, 1, f.z0, f.x0, f.x1, minD);
+            if (onUpper) this.pushSegment(pos, 1, lowerZ, f.x0, f.x1, minD);
             else {
-              this.pushSegment(pos, 1, f.z0, f.x0, xc - door, minD);
-              this.pushSegment(pos, 1, f.z0, xc + door, f.x1, minD);
+              this.pushSegment(pos, 1, lowerZ, f.x0, xc - door, minD);
+              this.pushSegment(pos, 1, lowerZ, xc + door, f.x1, minD);
             }
             if (onUpper) {
-              this.pushSegment(pos, 1, f.z1, f.x0, xc - door, minD);
-              this.pushSegment(pos, 1, f.z1, xc + door, f.x1, minD);
-            } else this.pushSegment(pos, 1, f.z1, f.x0, f.x1, minD);
+              this.pushSegment(pos, 1, upperZ, f.x0, xc - door, minD);
+              this.pushSegment(pos, 1, upperZ, xc + door, f.x1, minD);
+            } else this.pushSegment(pos, 1, upperZ, f.x0, f.x1, minD);
             // Handrails along the flight sides (planes at x).
             const z0 = s.dir === 1 ? f.z0 + s0 : f.z1 - s1;
             const z1 = s.dir === 1 ? f.z0 + s1 : f.z1 - s0;
