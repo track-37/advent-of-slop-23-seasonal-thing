@@ -91,6 +91,7 @@ const mats = {
     normalMap: rubberTex.normalMap, roughnessMap: rubberTex.roughnessMap,
   }),
   socket: new THREE.MeshStandardMaterial({ color: 0x2e2e2a, roughness: 0.45, metalness: 0.2 }),
+  hook: new THREE.MeshStandardMaterial({ color: 0xc9cdd2, metalness: 0.9, roughness: 0.38 }),
   plastic: new THREE.MeshPhysicalMaterial({
     vertexColors: true, roughness: 0.35, metalness: 0,
     clearcoat: 0.25, clearcoatRoughness: 0.3,
@@ -356,4 +357,17 @@ requestAnimationFrame(frame);
     return out;
   },
   outlets: (): Array<{ x: number; z: number; nx: number; nz: number }> => built?.outlets ?? [],
+  strings: (): Array<{ x: number; z: number }> => {
+    const out: Array<{ x: number; z: number }> = [];
+    for (const c of world.chunks.values()) {
+      for (const s of c.strings) {
+        const x0 = s.alongX ? s.x - CELL / 2 + 0.25 : s.x;
+        const x1 = s.alongX ? s.x + CELL / 2 - 0.25 : s.x;
+        const z0 = s.alongX ? s.z : s.z - CELL / 2 + 0.25;
+        const z1 = s.alongX ? s.z : s.z + CELL / 2 - 0.25;
+        out.push({ x: x0, z: z0 }, { x: x1, z: z1 });
+      }
+    }
+    return out;
+  },
 };

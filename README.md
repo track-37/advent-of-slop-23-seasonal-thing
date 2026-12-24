@@ -99,13 +99,18 @@ run on low-end phones.
   tiers of tapered limb cones radiating from the trunk with droop, alpha-tested
   needle sprig cards laid *along each limb* (stems aligned with the branch
   direction), upward tip foliage at the apex, a thin dark inner cone for depth
-  shadow, bark trunk, metal star. Spawn rate 6% -> 12% of rooms. Research:
+  shadow, bark trunk, metal star. Spawn rate 6% -> 12% (round 15) -> 18% of
+  rooms. Research:
   80 Level / Ben Keeling foliage talks — big trees need branch geometry with
   cards attached along the branches; shell cones plus scattered cards read as
   a starfish.
 - **Bulbs** (round 14): each bulb is a tiny bright filament speck (over-1
   colour so ACES rolls it off) inside a clear coloured glass case
   (opacity 0.32, clearcoat 0.4, depthWrite false, renderOrder after the core).
+- **Ceiling anchors** (round 16): each catenary end meets the ceiling in a
+  zinc-plated screw-in hook (flange + shank + up-opening U loop, metalness
+  0.9) with the cord tied off in a knot sitting in the loop — the ends no
+  longer float below the ceiling.
 - **Ornaments**: `MeshPhysicalMaterial` glass — roughness 0.04, clearcoat 1,
   opacity 0.5, `envMapIntensity` 3.5, ior 1.5 — with metal caps; per-instance
   colours.

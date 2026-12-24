@@ -129,7 +129,7 @@ export function buildActiveWorld(
     frame: THREE.Material; panel: THREE.Material; bulbGlass: THREE.Material; bulbCore: THREE.Material;
     needleCore: THREE.Material; sprig: THREE.Material; paper: THREE.Material; ribbon: THREE.Material;
     cord: THREE.Material; socket: THREE.Material; plastic: THREE.Material; glass: THREE.Material;
-    bark: THREE.Material; star: THREE.Material;
+    bark: THREE.Material; star: THREE.Material; hook: THREE.Material;
   },
 ): BuiltWorld {
   const group = new THREE.Group();
@@ -270,6 +270,7 @@ export function buildActiveWorld(
   const bulbCol: THREE.Color[] = [];
   const socketMats: THREE.Matrix4[] = [];
   const cordParts: THREE.BufferGeometry[] = [];
+  const hookPts: Array<{ x: number; z: number; yaw: number }> = [];
   const BULB = [
     [1.0, 0.5, 0.12], [1.0, 0.5, 0.12], [1.0, 0.5, 0.12],
     [0.9, 0.06, 0.05], [0.08, 0.55, 0.15], [1.0, 0.7, 0.15], [0.1, 0.25, 0.9],
@@ -285,11 +286,16 @@ export function buildActiveWorld(
   };
   for (const c of chunks) {
     for (const s of c.strings) {
-      const yTop = WALL_H - 0.12;
+      // Cord ends tie off in a screw-in ceiling hook, so yTop sits at the
+      // hook's loop, not floating below the ceiling.
+      const yTop = WALL_H - 0.058;
       const x0 = s.alongX ? s.x - CELL / 2 + 0.25 : s.x;
       const x1 = s.alongX ? s.x + CELL / 2 - 0.25 : s.x;
       const z0 = s.alongX ? s.z : s.z - CELL / 2 + 0.25;
       const z1 = s.alongX ? s.z : s.z + CELL / 2 - 0.25;
+      const yaw = Math.atan2(-(z1 - z0), x1 - x0);
+      hookPts.push({ x: x0, z: z0, yaw });
+      hookPts.push({ x: x1, z: z1, yaw });
       const steps = 14;
       const pts: THREE.Vector3[] = [];
       for (let i = 0; i <= steps; i++) {
@@ -333,9 +339,43 @@ export function buildActiveWorld(
     sockets.instanceMatrix.needsUpdate = true;
     group.add(sockets);
   }
-  const bulbGeo = track(new THREE.SphereGeometry(0.035, 8, 6));
+  if (hookPts.length > 0) {
+    // Zinc-plated screw-in ceiling hook: flange, shank, up-opening U loop;
+    // the cord ends in a tie-off knot sitting in the loop.
+    const flange = new THREE.CylinderGeometry(0.02, 0.024, 0.007, 8);
+    flange.translate(0, -0.0035, 0);
+    const shank = new THREE.CylinderGeometry(0.004, 0.004, 0.03, 6);
+    shank.translate(0, -0.02, 0);
+    const loop = new THREE.TorusGeometry(0.016, 0.0035, 5, 8, Math.PI);
+    loop.rotateZ(Math.PI);
+    loop.translate(0, -0.042, 0);
+    const hookMerged = mergeGeometries([flange, shank, loop]);
+    flange.dispose();
+    shank.dispose();
+    loop.dispose();
+    if (hookMerged !== null) {
+      track(hookMerged);
+      const knotGeo = track(new THREE.SphereGeometry(0.008, 6, 5));
+      const hooks = new THREE.InstancedMesh(hookMerged, mats.hook, hookPts.length);
+      const knots = new THREE.InstancedMesh(knotGeo, mats.cord, hookPts.length);
+      const hq = new THREE.Quaternion();
+      const he = new THREE.Euler();
+      hookPts.forEach((h, i) => {
+        he.set(0, h.yaw, 0);
+        hq.setFromEuler(he);
+        mat4.compose(v1.set(h.x, WALL_H, h.z), hq, scale1);
+        hooks.setMatrixAt(i, mat4);
+        mat4.makeTranslation(h.x, WALL_H - 0.058, h.z);
+        knots.setMatrixAt(i, mat4);
+      });
+      hooks.instanceMatrix.needsUpdate = true;
+      knots.instanceMatrix.needsUpdate = true;
+      group.add(hooks, knots);
+    }
+  }
+  const bulbGeo = track(new THREE.SphereGeometry(0.035, 7, 5));
   const bulbs = new THREE.InstancedMesh(bulbGeo, mats.bulbGlass, bulbPos.length);
-  const coreGeo = track(new THREE.SphereGeometry(0.016, 6, 4));
+  const coreGeo = track(new THREE.SphereGeometry(0.016, 5, 3));
   const cores = new THREE.InstancedMesh(coreGeo, mats.bulbCore, bulbPos.length);
   bulbPos.forEach((p, i) => {
     mat4.makeTranslation(p.x, p.y, p.z);
