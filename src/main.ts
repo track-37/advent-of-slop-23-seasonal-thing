@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CHUNK, CELL, EYE, WALL_H, RADIUS, World, type ChunkData } from './world';
 import { buildActiveWorld, updateFlicker, type BuiltWorld } from './chunkbuild';
-import { makeCarpet, makeCeiling, makeEnvironment, makeWallpaper } from './textures';
+import { makeCarpet, makeCeiling, makeEnvironment, makeNeedle, makePaperAtlas, makeRubber, makeSatinNormal, makeSprig, makeBark, makeWallpaper } from './textures';
 import { Controls } from './controls';
 import { Sound } from './audio';
 
@@ -45,15 +45,62 @@ const ceilingTex = makeCeiling();
 const maxAniso = renderer.capabilities.getMaxAnisotropy();
 for (const t of [wallpaper, carpet, ceilingTex]) t.anisotropy = maxAniso;
 
+const needleTex = makeNeedle();
+const paperTex = makePaperAtlas();
+const satinN = makeSatinNormal();
+const rubberTex = makeRubber();
+const barkTex = makeBark();
+needleTex.map.repeat.set(3, 3);
+needleTex.normalMap.repeat.set(3, 3);
+needleTex.roughnessMap.repeat.set(3, 3);
+satinN.repeat.set(6, 6);
+rubberTex.roughnessMap.repeat.set(16, 2);
+rubberTex.normalMap.repeat.set(16, 2);
+for (const t of [needleTex.map, needleTex.normalMap, needleTex.roughnessMap, paperTex.map, paperTex.roughnessMap, paperTex.normalMap, satinN, rubberTex.roughnessMap, rubberTex.normalMap, barkTex.map, barkTex.normalMap]) t.anisotropy = maxAniso;
+
 const mats = {
   wall: new THREE.MeshStandardMaterial({ map: wallpaper, roughness: 0.72, metalness: 0, vertexColors: true }),
   floor: new THREE.MeshStandardMaterial({ map: carpet, roughness: 0.95, metalness: 0, vertexColors: true }),
   ceil: new THREE.MeshStandardMaterial({ map: ceilingTex, roughness: 0.9, metalness: 0, vertexColors: true }),
-  prop: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.05 }),
   frame: new THREE.MeshStandardMaterial({ color: 0x77776d, roughness: 0.45, metalness: 0.55 }),
   panel: new THREE.MeshBasicMaterial({ toneMapped: true }),
-  wire: new THREE.LineBasicMaterial({ color: 0x1c1a14 }),
   bulb: new THREE.MeshBasicMaterial({ toneMapped: true }),
+  needle: new THREE.MeshStandardMaterial({
+    map: needleTex.map, normalMap: needleTex.normalMap, roughnessMap: needleTex.roughnessMap,
+    roughness: 1, metalness: 0,
+  }),
+  sprig: new THREE.MeshStandardMaterial({
+    map: makeSprig(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.9, metalness: 0,
+  }),
+  paper: new THREE.MeshStandardMaterial({
+    map: paperTex.map, roughnessMap: paperTex.roughnessMap, normalMap: paperTex.normalMap,
+    vertexColors: true, roughness: 1, metalness: 0,
+  }),
+  ribbon: new THREE.MeshPhysicalMaterial({
+    vertexColors: true, roughness: 0.32, metalness: 0,
+    sheen: 1, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xffffff),
+    clearcoat: 0.35, clearcoatRoughness: 0.25,
+    normalMap: satinN, normalScale: new THREE.Vector2(0.6, 0.6),
+  }),
+  cord: new THREE.MeshStandardMaterial({
+    color: 0x23231f, roughness: 0.6, metalness: 0,
+    normalMap: rubberTex.normalMap, roughnessMap: rubberTex.roughnessMap,
+  }),
+  socket: new THREE.MeshStandardMaterial({ color: 0x2e2e2a, roughness: 0.45, metalness: 0.2 }),
+  plastic: new THREE.MeshPhysicalMaterial({
+    vertexColors: true, roughness: 0.35, metalness: 0,
+    clearcoat: 0.25, clearcoatRoughness: 0.3,
+  }),
+  // Glass baubles: clearcoat + alpha, NOT transmission — the transmission
+  // pass re-renders the scene and this game has to run on low-end phones.
+  glass: new THREE.MeshPhysicalMaterial({
+    roughness: 0.04, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05,
+    transparent: true, opacity: 0.5, envMapIntensity: 3.5, ior: 1.5,
+  }),
+  bark: new THREE.MeshStandardMaterial({ map: barkTex.map, normalMap: barkTex.normalMap, roughness: 0.9, metalness: 0 }),
+  star: new THREE.MeshStandardMaterial({
+    color: 0xffd27a, metalness: 1, roughness: 0.3, emissive: 0x9a6a20, emissiveIntensity: 1.1,
+  }),
 };
 
 // --- Lights: flat overhead fill + a pool of 4 point lights that hop to the
@@ -297,4 +344,12 @@ requestAnimationFrame(frame);
     }
     return null;
   },
+  presents: (): Array<{ x: number; z: number }> => {
+    const out: Array<{ x: number; z: number }> = [];
+    for (const c of world.chunks.values()) {
+      for (const p of c.presents) out.push({ x: p.x, z: p.z });
+    }
+    return out;
+  },
+  outlets: (): Array<{ x: number; z: number; nx: number; nz: number }> => built?.outlets ?? [],
 };

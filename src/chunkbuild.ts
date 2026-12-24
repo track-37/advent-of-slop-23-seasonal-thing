@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  CELL, CHUNK, WALL_H, WALL_T, PILLAR, hash2, type ChunkData, type FixtureSpec, type World,
+  CELL, CHUNK, WALL_H, WALL_T, PILLAR, coneRadius, hash2, type ChunkData, type FixtureSpec, type World,
 } from './world';
 
 export interface Fixture {
@@ -17,6 +17,7 @@ export interface BuiltWorld {
   fixtures: Fixture[];
   panelMesh: THREE.InstancedMesh;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  outlets: Array<{ x: number; z: number; nx: number; nz: number }>;
   dispose(): void;
 }
 
@@ -124,8 +125,11 @@ export function buildActiveWorld(
   world: World,
   chunks: ChunkData[],
   mats: {
-    wall: THREE.Material; floor: THREE.Material; ceil: THREE.Material; prop: THREE.Material;
-    frame: THREE.Material; panel: THREE.Material; wire: THREE.Material; bulb: THREE.Material;
+    wall: THREE.Material; floor: THREE.Material; ceil: THREE.Material;
+    frame: THREE.Material; panel: THREE.Material; bulb: THREE.Material;
+    needle: THREE.Material; sprig: THREE.Material; paper: THREE.Material; ribbon: THREE.Material;
+    cord: THREE.Material; socket: THREE.Material; plastic: THREE.Material; glass: THREE.Material;
+    bark: THREE.Material; star: THREE.Material;
   },
 ): BuiltWorld {
   const group = new THREE.Group();
@@ -261,14 +265,24 @@ export function buildActiveWorld(
   if (panels.instanceColor !== null) panels.instanceColor.needsUpdate = true;
   group.add(frames, panels);
 
-  // --- String lights: wires + bulbs (shared instanced mesh with tree bulbs).
-  const wirePts: number[] = [];
+  // --- String lights: rubber cord tubes, sockets at every bulb, bulbs.
   const bulbPos: THREE.Vector3[] = [];
   const bulbCol: THREE.Color[] = [];
+  const socketMats: THREE.Matrix4[] = [];
+  const cordParts: THREE.BufferGeometry[] = [];
   const BULB = [
     [1.0, 0.5, 0.12], [1.0, 0.5, 0.12], [1.0, 0.5, 0.12],
     [0.9, 0.06, 0.05], [0.08, 0.55, 0.15], [1.0, 0.7, 0.15], [0.1, 0.25, 0.9],
   ] as const;
+  const rngOf = (seed: number): (() => number) => {
+    let a = seed | 0;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
   for (const c of chunks) {
     for (const s of c.strings) {
       const yTop = WALL_H - 0.12;
@@ -277,19 +291,24 @@ export function buildActiveWorld(
       const z0 = s.alongX ? s.z : s.z - CELL / 2 + 0.25;
       const z1 = s.alongX ? s.z : s.z + CELL / 2 - 0.25;
       const steps = 14;
-      let prev: THREE.Vector3 | null = null;
+      const pts: THREE.Vector3[] = [];
       for (let i = 0; i <= steps; i++) {
         const u = i / steps;
-        const p = v2.set(x0 + (x1 - x0) * u, yTop - s.sag * 4 * u * (1 - u), z0 + (z1 - z0) * u).clone();
-        if (prev !== null) wirePts.push(prev.x, prev.y, prev.z, p.x, p.y, p.z);
-        prev = p;
-        if (i > 0 && i < steps) {
-          const b = p.clone();
-          b.y -= 0.045;
-          bulbPos.push(b);
-          const col = BULB[Math.floor(Math.random() * BULB.length)]!;
-          bulbCol.push(new THREE.Color(col[0], col[1], col[2]));
-        }
+        pts.push(new THREE.Vector3(
+          x0 + (x1 - x0) * u,
+          yTop - s.sag * 4 * u * (1 - u),
+          z0 + (z1 - z0) * u,
+        ));
+      }
+      cordParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.008, 6));
+      for (let i = 1; i < steps; i++) {
+        const p = pts[i]!;
+        const b = p.clone();
+        b.y -= 0.045;
+        bulbPos.push(b);
+        socketMats.push(new THREE.Matrix4().makeTranslation(p.x, p.y - 0.018, p.z));
+        const col = BULB[Math.floor(Math.random() * BULB.length)]!;
+        bulbCol.push(new THREE.Color(col[0], col[1], col[2]));
       }
     }
     if (c.tree !== null) {
@@ -299,12 +318,22 @@ export function buildActiveWorld(
       }
     }
   }
-  if (wirePts.length > 0) {
-    const wg = track(new THREE.BufferGeometry());
-    wg.setAttribute('position', new THREE.Float32BufferAttribute(wirePts, 3));
-    group.add(new THREE.LineSegments(wg, mats.wire));
+  if (cordParts.length > 0) {
+    const merged = mergeGeometries(cordParts);
+    for (const g of cordParts) g.dispose();
+    if (merged !== null) {
+      track(merged);
+      group.add(new THREE.Mesh(merged, mats.cord));
+    }
   }
-  const bulbGeo = track(new THREE.SphereGeometry(0.035, 6, 5));
+  if (socketMats.length > 0) {
+    const sg = track(new THREE.CylinderGeometry(0.011, 0.014, 0.036, 6));
+    const sockets = new THREE.InstancedMesh(sg, mats.socket, socketMats.length);
+    socketMats.forEach((m, i) => sockets.setMatrixAt(i, m));
+    sockets.instanceMatrix.needsUpdate = true;
+    group.add(sockets);
+  }
+  const bulbGeo = track(new THREE.SphereGeometry(0.035, 8, 6));
   const bulbs = new THREE.InstancedMesh(bulbGeo, mats.bulb, bulbPos.length);
   bulbPos.forEach((p, i) => {
     mat4.makeTranslation(p.x, p.y, p.z);
@@ -315,64 +344,271 @@ export function buildActiveWorld(
   if (bulbs.instanceColor !== null) bulbs.instanceColor.needsUpdate = true;
   group.add(bulbs);
 
-  // --- Props: presents and tree cones, one vertex-coloured mesh.
-  const propParts: THREE.BufferGeometry[] = [];
+  // --- Presents: printed paper (atlas UVs, tinted per box) + satin ribbon.
+  const paperParts: THREE.BufferGeometry[] = [];
+  const ribbonParts: THREE.BufferGeometry[] = [];
+  const paperRng = rngOf(0x9e3779b9);
   for (const c of chunks) {
     for (const p of c.presents) {
       const box = new THREE.BoxGeometry(p.w, p.h, p.d);
       setGeoColor(box, p.col[0], p.col[1], p.col[2]);
+      // One atlas quadrant per present; big faces tile the pattern, small
+      // faces take a flat swatch.
+      const q = Math.floor(paperRng() * 4);
+      const qu = (q % 2) * 0.5;
+      const qv = Math.floor(q / 2) * 0.5;
+      const uv = box.attributes.uv;
+      if (uv !== undefined) {
+        const su = Math.min(1, p.w / 0.9);
+        const sv = Math.min(1, p.h / 0.9);
+        for (let i = 0; i < uv.count; i++) {
+          const big = i >= 16 && i < 24;
+          const fu = big ? su : 0.25;
+          const fv = big ? sv : 0.25;
+          uv.setXY(i, qu + uv.getX(i) * fu * 0.5, qv + uv.getY(i) * fv * 0.5);
+        }
+      }
       box.rotateY(p.rot);
       box.translate(p.x, p.h / 2, p.z);
-      propParts.push(box);
+      paperParts.push(box);
       const r1 = new THREE.BoxGeometry(0.05, p.h + 0.012, p.d + 0.012);
       setGeoColor(r1, p.rib[0], p.rib[1], p.rib[2]);
       r1.rotateY(p.rot);
       r1.translate(p.x, p.h / 2, p.z);
-      propParts.push(r1);
+      ribbonParts.push(r1);
       const r2 = new THREE.BoxGeometry(p.w + 0.012, p.h + 0.012, 0.05);
       setGeoColor(r2, p.rib[0], p.rib[1], p.rib[2]);
       r2.rotateY(p.rot);
       r2.translate(p.x, p.h / 2, p.z);
-      propParts.push(r2);
-    }
-    if (c.tree !== null) {
-      const t = c.tree;
-      const trunk = new THREE.CylinderGeometry(0.07, 0.09, 0.4, 8);
-      setGeoColor(trunk, 0.28, 0.18, 0.1);
-      trunk.translate(t.x, 0.2, t.z);
-      propParts.push(trunk);
-      const tiers: Array<[number, number, number]> = [
-        [0.78, 0.95, 0.85], [0.58, 0.85, 1.45], [0.4, 0.75, 2.0],
-      ];
-      for (const [r, h, y] of tiers) {
-        const g = new THREE.ConeGeometry(r, h, 9);
-        setGeoColor(g, 0.06, 0.2, 0.1);
-        g.translate(t.x, y, t.z);
-        propParts.push(g);
-      }
-      const star = new THREE.OctahedronGeometry(0.1);
-      setGeoColor(star, 1.6, 1.15, 0.35);
-      star.translate(t.x, 2.45, t.z);
-      propParts.push(star);
+      ribbonParts.push(r2);
     }
   }
-  if (propParts.length > 0) {
-    // OctahedronGeometry (the star) is non-indexed while boxes/cylinders/
-    // cones are indexed; mergeGeometries needs one consistent kind.
-    const flat = propParts.map((g) => {
-      if (g.index === null) return g;
-      const out = g.toNonIndexed();
-      g.dispose();
-      return out;
-    });
-    const merged = mergeGeometries(flat);
-    for (const g of flat) g.dispose();
+  if (paperParts.length > 0) {
+    const merged = mergeGeometries(paperParts);
+    for (const g of paperParts) g.dispose();
     if (merged !== null) {
       track(merged);
-      group.add(new THREE.Mesh(merged, mats.prop));
+      group.add(new THREE.Mesh(merged, mats.paper));
     }
   }
-  for (const p of propParts) p.dispose();
+  if (ribbonParts.length > 0) {
+    const merged = mergeGeometries(ribbonParts);
+    for (const g of ribbonParts) g.dispose();
+    if (merged !== null) {
+      track(merged);
+      group.add(new THREE.Mesh(merged, mats.ribbon));
+    }
+  }
+
+  // --- Trees: displaced needle cones, sprig cards, glass ornaments, caps,
+  // bark trunk, metal star.
+  const coneParts: THREE.BufferGeometry[] = [];
+  const trunkParts: THREE.BufferGeometry[] = [];
+  const starParts: THREE.BufferGeometry[] = [];
+  const sprigMats: THREE.Matrix4[] = [];
+  const ornMats: THREE.Matrix4[] = [];
+  const ornCols: THREE.Color[] = [];
+  const capMats: THREE.Matrix4[] = [];
+  const ORN = [
+    [0.72, 0.07, 0.07], [0.85, 0.62, 0.18], [0.13, 0.28, 0.68],
+    [0.09, 0.45, 0.22], [0.72, 0.72, 0.75],
+  ] as const;
+  const sprigQ = new THREE.Quaternion();
+  const sprigE = new THREE.Euler();
+  for (const c of chunks) {
+    if (c.tree === null) continue;
+    const t = c.tree;
+    const rng = rngOf(Math.imul(Math.floor(t.x * 7) + 3, 2654435761) ^ Math.imul(Math.floor(t.z * 7) + 5, 40503));
+    const trunk = new THREE.CylinderGeometry(0.07, 0.1, 0.5, 10);
+    trunk.translate(t.x, 0.25, t.z);
+    trunkParts.push(trunk);
+    const tiers: Array<[number, number, number]> = [
+      [0.78, 0.95, 0.85], [0.58, 0.85, 1.45], [0.4, 0.75, 2.0],
+    ];
+    for (const [r, h, y] of tiers) {
+      const g = new THREE.ConeGeometry(r, h, 24, 6);
+      // Jagged silhouette: radial noise per ring so it is not a smooth cone.
+      const pos = g.attributes.position;
+      if (pos !== undefined) {
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i);
+          const yy = pos.getY(i);
+          const z = pos.getZ(i);
+          const rr = Math.hypot(x, z);
+          if (rr < 1e-5) continue;
+          const ang = Math.atan2(z, x);
+          const k = 1 + 0.09 * Math.sin(ang * 7 + yy * 4)
+            + 0.06 * Math.sin(ang * 13 - yy * 6)
+            + 0.04 * Math.sin(ang * 23 + yy * 9);
+          pos.setX(i, x * k);
+          pos.setZ(i, z * k);
+        }
+        g.computeVertexNormals();
+      }
+      g.translate(t.x, y, t.z);
+      coneParts.push(g);
+    }
+    // Needle sprig cards breaking the silhouette.
+    for (let i = 0; i < 620; i++) {
+      const y = 0.45 + rng() * 1.85;
+      const r = Math.max(0.05, coneRadius(y)) * (0.72 + rng() * 0.4);
+      const a = rng() * Math.PI * 2;
+      sprigE.set(0.45 + rng() * 0.5, a, 0, 'YXZ');
+      sprigQ.setFromEuler(sprigE);
+      const m = new THREE.Matrix4();
+      m.compose(
+        v1.set(t.x + Math.cos(a) * r, y, t.z + Math.sin(a) * r),
+        sprigQ,
+        v2.set(0.5 + rng() * 0.5, 0.5 + rng() * 0.5, 0.5 + rng() * 0.5),
+      );
+      sprigMats.push(m);
+    }
+    // Glass ornaments hang from every third tree bulb.
+    t.bulbs.forEach((b, i) => {
+      if (i % 3 !== 0) return;
+      const r = 0.045 + rng() * 0.03;
+      const m = new THREE.Matrix4();
+      m.compose(
+        v1.set(b.x, b.y - 0.03, b.z),
+        qId,
+        v2.set(r / 0.05, r / 0.05, r / 0.05),
+      );
+      ornMats.push(m);
+      const oc = ORN[Math.floor(rng() * ORN.length)]!;
+      ornCols.push(new THREE.Color(oc[0], oc[1], oc[2]));
+      capMats.push(new THREE.Matrix4().makeTranslation(b.x, b.y - 0.03 + r * 0.95, b.z));
+    });
+    const star = new THREE.OctahedronGeometry(0.1);
+    star.translate(t.x, 2.45, t.z);
+    starParts.push(star);
+  }
+  if (coneParts.length > 0) {
+    const merged = mergeGeometries(coneParts);
+    for (const g of coneParts) g.dispose();
+    if (merged !== null) {
+      track(merged);
+      group.add(new THREE.Mesh(merged, mats.needle));
+    }
+  }
+  if (trunkParts.length > 0) {
+    const merged = mergeGeometries(trunkParts);
+    for (const g of trunkParts) g.dispose();
+    if (merged !== null) {
+      track(merged);
+      group.add(new THREE.Mesh(merged, mats.bark));
+    }
+  }
+  if (starParts.length > 0) {
+    const merged = mergeGeometries(starParts);
+    for (const g of starParts) g.dispose();
+    if (merged !== null) {
+      track(merged);
+      group.add(new THREE.Mesh(merged, mats.star));
+    }
+  }
+  if (sprigMats.length > 0) {
+    const q1 = new THREE.PlaneGeometry(0.3, 0.55);
+    const q2 = new THREE.PlaneGeometry(0.3, 0.55);
+    q2.rotateY(Math.PI / 2);
+    const cross = mergeGeometries([q1, q2]);
+    q1.dispose();
+    q2.dispose();
+    if (cross !== null) {
+      const sg = track(cross);
+      const sprigs = new THREE.InstancedMesh(sg, mats.sprig, sprigMats.length);
+      sprigMats.forEach((m, i) => sprigs.setMatrixAt(i, m));
+      sprigs.instanceMatrix.needsUpdate = true;
+      group.add(sprigs);
+    }
+  }
+  if (ornMats.length > 0) {
+    const og = track(new THREE.SphereGeometry(0.05, 12, 10));
+    const orn = new THREE.InstancedMesh(og, mats.glass, ornMats.length);
+    ornMats.forEach((m, i) => {
+      orn.setMatrixAt(i, m);
+      orn.setColorAt(i, ornCols[i]!);
+    });
+    orn.instanceMatrix.needsUpdate = true;
+    if (orn.instanceColor !== null) orn.instanceColor.needsUpdate = true;
+    group.add(orn);
+    const cg = track(new THREE.CylinderGeometry(0.013, 0.017, 0.026, 6));
+    const caps = new THREE.InstancedMesh(cg, mats.socket, capMats.length);
+    capMats.forEach((m, i) => caps.setMatrixAt(i, m));
+    caps.instanceMatrix.needsUpdate = true;
+    group.add(caps);
+  }
+
+  // --- Wall outlets: ivory plate, dark slots, screws, on real wall faces.
+  const outletParts: THREE.BufferGeometry[] = [];
+  const outletPos: Array<{ x: number; z: number; nx: number; nz: number }> = [];
+  for (const c of chunks) {
+    const rng = rngOf(Math.imul(c.cx + 7, 1013904223) ^ Math.imul(c.cy + 11, 69069));
+    const nOut = 2 + Math.floor(rng() * 2);
+    for (let i = 0; i < nOut; i++) {
+      for (let tries = 0; tries < 14; tries++) {
+        const lx = Math.floor(rng() * CHUNK);
+        const ly = Math.floor(rng() * CHUNK);
+        const gx = c.cx * CHUNK + lx;
+        const gy = c.cy * CHUNK + ly;
+        const vertical = rng() < 0.5;
+        let wx = 0;
+        let wz = 0;
+        let nx = 0;
+        let nz = 0;
+        if (vertical) {
+          // west edge of this cell
+          if (world.wallV(gx, gy) !== 1) continue;
+          wx = gx * CELL;
+          wz = (gy + 0.5) * CELL;
+          nx = 1;
+        } else {
+          // north edge of this cell
+          if (world.wallH(gx, gy) !== 1) continue;
+          wz = gy * CELL;
+          wx = (gx + 0.5) * CELL;
+          nz = 1;
+        }
+        const plate = vertical
+          ? new THREE.BoxGeometry(0.014, 0.115, 0.075)
+          : new THREE.BoxGeometry(0.075, 0.115, 0.014);
+        setGeoColor(plate, 0.8, 0.78, 0.74);
+        plate.translate(wx + nx * 0.067, 0.3, wz + nz * 0.067);
+        outletParts.push(plate);
+        outletPos.push({ x: wx, z: wz, nx, nz });
+        for (const side of [-1, 1]) {
+          const slot = vertical
+            ? new THREE.BoxGeometry(0.006, 0.024, 0.008)
+            : new THREE.BoxGeometry(0.008, 0.024, 0.006);
+          setGeoColor(slot, 0.06, 0.06, 0.06);
+          const ox = vertical ? wx + nx * 0.075 : wx + side * 0.014;
+          const oz = vertical ? wz + side * 0.014 : wz + nz * 0.075;
+          slot.translate(ox, 0.3, oz);
+          outletParts.push(slot);
+        }
+        for (const sy of [-1, 1]) {
+          const screw = new THREE.CylinderGeometry(0.005, 0.005, 0.006, 6);
+          setGeoColor(screw, 0.55, 0.55, 0.55);
+          if (vertical) screw.rotateZ(Math.PI / 2);
+          else screw.rotateX(Math.PI / 2);
+          screw.translate(
+            wx + nx * 0.075,
+            0.3 + sy * 0.045,
+            wz + nz * 0.075,
+          );
+          outletParts.push(screw);
+        }
+        break;
+      }
+    }
+  }
+  if (outletParts.length > 0) {
+    const merged = mergeGeometries(outletParts);
+    for (const g of outletParts) g.dispose();
+    if (merged !== null) {
+      track(merged);
+      group.add(new THREE.Mesh(merged, mats.plastic));
+    }
+  }
 
   function dispose(): void {
     for (const g of disposables) g.dispose();
@@ -383,6 +619,7 @@ export function buildActiveWorld(
     fixtures,
     panelMesh: panels,
     bounds: { minX, maxX, minZ, maxZ },
+    outlets: outletPos,
     dispose,
   };
 }

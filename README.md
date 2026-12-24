@@ -87,6 +87,32 @@ Follows the look-dev playbook this workspace converged on (days 11 + 14):
 - Flat overhead lighting needs no shadow maps — which is also the performance
   story (below).
 
+## What makes the decorations read as real (round 13)
+
+Research: three.js `MeshPhysicalMaterial` docs (clearcoat / sheen /
+transmission), plus the standard configurator practice of faking refractive
+glass with clearcoat + alpha instead of the multi-pass transmission pass —
+the transmission pass re-renders the scene every frame and this game has to
+run on low-end phones.
+
+- **Tree**: cones displaced by radial noise (jagged silhouette, not smooth
+  primitives), a painted needle texture (map + Sobel normal + roughness),
+  ~620 alpha-tested needle sprig cards per tree breaking the outline, bark
+  trunk, metal star.
+- **Ornaments**: `MeshPhysicalMaterial` glass — roughness 0.04, clearcoat 1,
+  opacity 0.5, `envMapIntensity` 3.5, ior 1.5 — with metal caps; per-instance
+  colours.
+- **Presents**: printed wrapping paper from a 2×2 grayscale atlas (stripes /
+  snowflakes / stars / check) tinted per box by vertex colour, with a
+  roughness map (ink glossier than paper) and fibre normal; ribbons are a
+  separate mesh in satin — sheen 1, clearcoat 0.35, weave normal.
+- **String lights**: rubber cord tubes (`TubeGeometry` along the catenary,
+  noise normal + roughness) with a socket cylinder at every bulb, instead of
+  1-px lines.
+- **Outlets**: ivory plates with dark slots and screws on real wall faces at
+  0.3 m, clearcoated plastic.
+- Still ~11-20 draw calls: everything merges or instances per material.
+
 ## Performance on low-end devices
 
 Measured headless (Chromium + SwiftShader — a *software* rasteriser, i.e. a
@@ -144,7 +170,9 @@ Tokens (session `ses_d5ed91154ffe1m5fMnZ4Hd5w9q`, as of the final push):
 - HobbyTown Oshkosh renovation photos (the original image source), via
   [404 Media](https://www.404media.co/internet-sleuths-trace-the-backrooms-to-a-rc-car-race-track-in-wisconsin/)
 - three.js: [tone mapping](https://threejs.org/docs/#api/en/constants/Renderer),
-  [InstancedMesh](https://threejs.org/docs/#api/en/objects/InstancedMesh)
+  [InstancedMesh](https://threejs.org/docs/#api/en/objects/InstancedMesh),
+  [MeshPhysicalMaterial](https://threejs.org/docs/#api/en/materials/MeshPhysicalMaterial)
+  (clearcoat / sheen / transmission trade-offs)
 
 ## Commands
 
