@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CHUNK, CELL, EYE, WALL_H, RADIUS, LEVEL_H, World, stairFootprint, stairHole, stairU, type ChunkData } from './world';
 import { buildActiveWorld, updateFlicker, type BuiltWorld, type ColData } from './chunkbuild';
-import { makeCarpet, makeCeiling, makeEnvironment, makeNeedle, makePaperAtlas, makeRubber, makeSatinNormal, makeSprig, makeBark, makeWallpaper } from './textures';
+import { makeCarpet, makeCeiling, makeEnvironment, makeNeedle, makeOak, makePaperAtlas, makeRubber, makeSatinNormal, makeSprig, makeBark, makeWallpaper } from './textures';
 import { Controls } from './controls';
 import { Sound } from './audio';
 
@@ -50,6 +50,10 @@ const paperTex = makePaperAtlas();
 const satinN = makeSatinNormal();
 const rubberTex = makeRubber();
 const barkTex = makeBark();
+const oakTex = makeOak();
+oakTex.map.repeat.set(1, 1);
+oakTex.normalMap.repeat.set(1, 1);
+oakTex.roughnessMap.repeat.set(1, 1);
 needleTex.map.repeat.set(3, 3);
 needleTex.normalMap.repeat.set(3, 3);
 needleTex.roughnessMap.repeat.set(3, 3);
@@ -93,6 +97,11 @@ const mats = {
   socket: new THREE.MeshStandardMaterial({ color: 0x2e2e2a, roughness: 0.45, metalness: 0.2 }),
   hook: new THREE.MeshStandardMaterial({ color: 0xc9cdd2, metalness: 0.9, roughness: 0.38 }),
   stair: new THREE.MeshStandardMaterial({ color: 0x8f8a80, roughness: 0.9, metalness: 0 }),
+  // Dark oak, satin-varnished: clearcoat is what sells the finish.
+  oak: new THREE.MeshPhysicalMaterial({
+    map: oakTex.map, normalMap: oakTex.normalMap, roughnessMap: oakTex.roughnessMap,
+    roughness: 1, metalness: 0, clearcoat: 0.25, clearcoatRoughness: 0.3,
+  }),
   plastic: new THREE.MeshPhysicalMaterial({
     vertexColors: true, roughness: 0.35, metalness: 0,
     clearcoat: 0.25, clearcoatRoughness: 0.3,
@@ -137,6 +146,8 @@ function rebuildWorld(): void {
       cols.push({
         cur: world.ensure(pcx + dx, pcz + dy, P),
         below: world.ensure(pcx + dx, pcz + dy, P - 1),
+        above: world.ensure(pcx + dx, pcz + dy, P + 1),
+        below2: world.ensure(pcx + dx, pcz + dy, P - 2),
       });
     }
   }

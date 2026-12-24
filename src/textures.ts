@@ -490,6 +490,72 @@ export function makeBark(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasT
   return { map, normalMap };
 }
 
+/** Dark oak: grain streaks + cathode ray flecks, Sobel normal, roughness
+ *  variation (open grain rougher than the polished latewood). */
+export function makeOak(): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
+  const S = 256;
+  const [c, ctx] = makeCanvas(S, S);
+  ctx.fillStyle = '#5a4230';
+  ctx.fillRect(0, 0, S, S);
+  // Long grain streaks along Y.
+  const tones = ['#4a3423', '#6b503a', '#3a2a1a', '#614832', '#4f3a26'];
+  for (let i = 0; i < 90; i++) {
+    const x = Math.random() * S;
+    const w = 1 + Math.random() * 4;
+    ctx.strokeStyle = tones[Math.floor(Math.random() * tones.length)]!;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    let y = 0;
+    let px = x;
+    ctx.moveTo(px, y);
+    while (y < S) {
+      y += 10 + Math.random() * 20;
+      px += (Math.random() - 0.5) * 5;
+      ctx.lineTo(px, y);
+    }
+    ctx.stroke();
+  }
+  // Cathedral figure: a few nested arcs.
+  ctx.strokeStyle = '#33220f';
+  for (let i = 0; i < 7; i++) {
+    ctx.lineWidth = 1 + Math.random() * 2;
+    ctx.beginPath();
+    ctx.ellipse(S * 0.5 + (Math.random() - 0.5) * 60, Math.random() * S, 14 + i * 9, 60 + i * 22, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  // Ray flecks: short bright dashes across the grain.
+  ctx.strokeStyle = '#6b543c';
+  for (let i = 0; i < 60; i++) {
+    const x = Math.random() * S;
+    const y = Math.random() * S;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 3 + Math.random() * 5, y + (Math.random() - 0.5) * 2);
+    ctx.stroke();
+  }
+  addNoise(ctx, S, S, 12);
+  const map = toTexture(c, true);
+  const [hc, hctx] = makeCanvas(S, S);
+  hctx.drawImage(c, 0, 0);
+  const hd = hctx.getImageData(0, 0, S, S);
+  for (let i = 0; i < hd.data.length; i += 4) {
+    const l = hd.data[i]! * 0.5 + hd.data[i + 1]! * 0.35 + hd.data[i + 2]! * 0.15;
+    hd.data[i] = hd.data[i + 1] = hd.data[i + 2] = l;
+  }
+  hctx.putImageData(hd, 0, 0);
+  const normalMap = normalMapFrom(hc, 1.3);
+  const [rc, rctx] = makeCanvas(S, S);
+  rctx.fillStyle = '#8c8c8c';
+  rctx.fillRect(0, 0, S, S);
+  rctx.globalAlpha = 0.6;
+  rctx.drawImage(c, 0, 0);
+  rctx.globalAlpha = 1;
+  addNoise(rctx, S, S, 30);
+  const roughnessMap = toTexture(rc, true);
+  return { map, normalMap, roughnessMap };
+}
+
 /** Tiny equirect gradient used as the IBL environment (IBL is non-negotiable). */
 export function makeEnvironment(): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(128, 64);

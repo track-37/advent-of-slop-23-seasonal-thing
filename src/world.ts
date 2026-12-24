@@ -192,7 +192,7 @@ export class World {
       if (
         Math.abs(cx - px) > RADIUS + 1 ||
         Math.abs(cy - py) > RADIUS + 1 ||
-        l < level - 1 ||
+        l < level - 2 ||
         l > level + 1
       ) {
         this.chunks.delete(k);

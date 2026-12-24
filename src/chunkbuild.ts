@@ -127,6 +127,8 @@ function wallBox(len: number, axis: 0 | 1, c: number, a: number, b: number): THR
 export interface ColData {
   cur: ChunkData;
   below: ChunkData | null;
+  above: ChunkData | null;
+  below2: ChunkData | null;
 }
 
 /** One subdivided horizontal plane over a world rect at height y. */
@@ -167,15 +169,17 @@ function slabRects(
   return out;
 }
 
-/** Geometry for one shaft at level l: step mass, perimeter walls at both
- *  levels (doorway at each level's open end), curb across the far end of the
- *  upper hole. Absolute world coords. */
+/** Geometry for one shaft at level l: oak treads with nosings, risers and
+ *  stringers; perimeter walls at both levels (doorway at each level's open
+ *  end, with a header above it); ivory curb, rim trim and door casings.
+ *  Absolute world coords. */
 function shaftGeos(
   s: StairSpec,
   l: number,
   steps: THREE.BufferGeometry[],
   walls: THREE.BufferGeometry[],
   curbs: THREE.BufferGeometry[],
+  trim: THREE.BufferGeometry[],
 ): void {
   const f = stairFootprint(s);
   const y0 = l * LEVEL_H;
@@ -183,19 +187,51 @@ function shaftGeos(
   const tread = STAIR_RUN / STAIR_STEPS;
   const zc = (f.z0 + f.z1) / 2;
   const xc = (f.x0 + f.x1) / 2;
+  const up = s.dir === 1;
+  const DOOR = 2.1; // doorway head height
+  const door = 0.7; // half doorway width
+  // Point at distance `a` along the flight axis from the bottom end.
+  const at = (a: number, y: number): [number, number, number] => {
+    if (s.axis === 0) return [up ? f.x0 + a : f.x1 - a, y, zc];
+    return [xc, y, up ? f.z0 + a : f.z1 - a];
+  };
+  const box = (
+    ax: number, ay: number, az: number, x: number, y: number, z: number,
+  ): THREE.BufferGeometry => {
+    const g = new THREE.BoxGeometry(ax, ay, az);
+    g.translate(x, y, z);
+    return g;
+  };
+
+  // Treads (nosing overhangs down-flight) and risers.
   for (let i = 0; i < STAIR_STEPS; i++) {
-    const a0 = STAIR_LANDING + i * tread;
-    const h = (i + 1) * riser;
-    const g = new THREE.BoxGeometry(
-      s.axis === 0 ? tread : STAIR_WIDTH,
-      h,
-      s.axis === 0 ? STAIR_WIDTH : tread,
-    );
-    const mid = s.dir === 1 ? a0 + tread / 2 : -(a0 + tread / 2);
-    if (s.axis === 0) g.translate(s.dir === 1 ? f.x0 + mid : f.x1 - mid, y0 + h / 2, zc);
-    else g.translate(xc, y0 + h / 2, s.dir === 1 ? f.z0 + mid : f.z1 - mid);
+    const top = y0 + (i + 1) * riser;
+    const aC = STAIR_LANDING + i * tread + tread / 2 - (up ? 0.02 : -0.02);
+    const [tx, , tz] = at(aC, top - 0.0225);
+    steps.push(box(
+      s.axis === 0 ? tread + 0.04 : STAIR_WIDTH, 0.045, s.axis === 0 ? STAIR_WIDTH : tread + 0.04,
+      tx, top - 0.0225, tz,
+    ));
+    const aR = STAIR_LANDING + i * tread + 0.01;
+    const [rx, , rz] = at(aR, y0 + i * riser + (riser - 0.025) / 2);
+    steps.push(box(
+      s.axis === 0 ? 0.02 : STAIR_WIDTH, riser - 0.025, s.axis === 0 ? STAIR_WIDTH : 0.02,
+      rx, y0 + i * riser + (riser - 0.025) / 2, rz,
+    ));
+  }
+  // Stringers: two sloped boards under the flight sides.
+  const slopeLen = Math.hypot(STAIR_RUN, LEVEL_H) + 0.3;
+  const angle = Math.atan2(LEVEL_H, STAIR_RUN) * (up ? 1 : -1);
+  for (const side of [-1, 1]) {
+    const g = new THREE.BoxGeometry(slopeLen, 0.3, 0.04);
+    g.rotateZ(s.axis === 0 ? angle : 0);
+    if (s.axis === 1) g.rotateY(Math.PI / 2);
+    const [sx, sy, sz] = at(STAIR_LANDING + STAIR_RUN / 2, y0 + LEVEL_H / 2 - 0.12);
+    if (s.axis === 0) g.translate(sx, sy, sz + side * (STAIR_WIDTH / 2 + 0.02));
+    else g.translate(sx + side * (STAIR_WIDTH / 2 + 0.02), sy, sz);
     steps.push(g);
   }
+
   const wall = (axis: 0 | 1, c: number, a: number, b: number, y: number): void => {
     const g = new THREE.BoxGeometry(
       axis === 0 ? b - a : WALL_T,
@@ -207,53 +243,86 @@ function shaftGeos(
     else g.translate(c, y, (a + b) / 2);
     walls.push(g);
   };
-  const door = 0.7;
-  const lower = s.dir === 1 ? f.x0 : f.x1;
-  const upper = s.dir === 1 ? f.x1 : f.x0;
-  const lowerZ = s.dir === 1 ? f.z0 : f.z1;
-  const upperZ = s.dir === 1 ? f.z1 : f.z0;
   for (const [ly, upperEnd] of [[y0, false], [y0 + LEVEL_H, true]] as Array<[number, boolean]>) {
     const y = ly + WALL_H / 2;
     if (s.axis === 0) {
-      wall(0, f.z0, f.x0, f.x1, y);
-      wall(0, f.z1, f.x0, f.x1, y);
-      if (upperEnd) wall(1, lower, f.z0, f.z1, y);
-      else {
-        wall(1, lower, f.z0, zc - door, y);
-        wall(1, lower, zc + door, f.z1, y);
-      }
-      if (upperEnd) {
-        wall(1, upper, f.z0, zc - door, y);
-        wall(1, upper, zc + door, f.z1, y);
-      } else wall(1, upper, f.z0, f.z1, y);
+      wall(1, f.z0, f.x0, f.x1, y);
+      wall(1, f.z1, f.x0, f.x1, y);
+      const lowerEnd = up ? f.x0 : f.x1;
+      const upperEndX = up ? f.x1 : f.x0;
+      // Doorway end at this level: jambs + header above the opening.
+      const endX = upperEnd ? upperEndX : lowerEnd;
+      wall(0, endX, f.z0, zc - door, y);
+      wall(0, endX, zc + door, f.z1, y);
+      const headerG = box(WALL_T, WALL_H - DOOR, door * 2, endX, ly + DOOR + (WALL_H - DOOR) / 2, zc);
+      tinted(headerG, 0.95);
+      walls.push(headerG);
+      // The other end is solid.
+      const otherX = upperEnd ? lowerEnd : upperEndX;
+      wall(0, otherX, f.z0, f.z1, y);
+      // Casing at the doorway: jambs + head.
+      const casing = (cz: number): void => {
+        const g = new THREE.BoxGeometry(0.05, DOOR, 0.1);
+        setGeoColor(g, 0.8, 0.78, 0.74);
+        g.translate(endX, ly + DOOR / 2, cz);
+        trim.push(g);
+      };
+      casing(zc - door - 0.05);
+      casing(zc + door + 0.05);
+      const head = new THREE.BoxGeometry(0.05, 0.1, door * 2 + 0.2);
+      setGeoColor(head, 0.8, 0.78, 0.74);
+      head.translate(endX, ly + DOOR + 0.05, zc);
+      trim.push(head);
     } else {
-      wall(1, f.x0, f.z0, f.z1, y);
-      wall(1, f.x1, f.z0, f.z1, y);
-      if (upperEnd) wall(0, lowerZ, f.x0, f.x1, y);
-      else {
-        wall(0, lowerZ, f.x0, xc - door, y);
-        wall(0, lowerZ, xc + door, f.x1, y);
-      }
-      if (upperEnd) {
-        wall(0, upperZ, f.x0, xc - door, y);
-        wall(0, upperZ, xc + door, f.x1, y);
-      } else wall(0, upperZ, f.x0, f.x1, y);
+      wall(0, f.x0, f.z0, f.z1, y);
+      wall(0, f.x1, f.z0, f.z1, y);
+      const lowerEnd = up ? f.z0 : f.z1;
+      const upperEndZ = up ? f.z1 : f.z0;
+      const endZ = upperEnd ? upperEndZ : lowerEnd;
+      wall(1, endZ, f.x0, xc - door, y);
+      wall(1, endZ, xc + door, f.x1, y);
+      const headerZ = box(door * 2, WALL_H - DOOR, WALL_T, xc, ly + DOOR + (WALL_H - DOOR) / 2, endZ);
+      tinted(headerZ, 0.95);
+      walls.push(headerZ);
+      const otherZ = upperEnd ? lowerEnd : upperEndZ;
+      wall(1, otherZ, f.x0, f.x1, y);
+      const casing = (cx: number): void => {
+        const g = new THREE.BoxGeometry(0.1, DOOR, 0.05);
+        setGeoColor(g, 0.8, 0.78, 0.74);
+        g.translate(cx, ly + DOOR / 2, endZ);
+        trim.push(g);
+      };
+      casing(xc - door - 0.05);
+      casing(xc + door + 0.05);
+      const head = new THREE.BoxGeometry(door * 2 + 0.2, 0.1, 0.05);
+      setGeoColor(head, 0.8, 0.78, 0.74);
+      head.translate(xc, ly + DOOR + 0.05, endZ);
+      trim.push(head);
     }
   }
-  // Curb across the far end of the upper hole (the landing end is solid slab).
-  const cy = y0 + LEVEL_H + 0.225;
-  if (s.axis === 0) {
-    const cx = s.dir === 1 ? f.x0 + STAIR_LANDING : f.x1 - STAIR_LANDING;
-    const g = new THREE.BoxGeometry(0.12, 0.45, STAIR_WIDTH + 2 * WALL_T);
+  // Curb across the far end of the upper hole + rim trim on the other three
+  // sides of that hole.
+  const upY = y0 + LEVEL_H;
+  const h = stairHole(s);
+  const curbG = s.axis === 0
+    ? box(0.12, 0.45, STAIR_WIDTH + 2 * WALL_T, up ? h.x0 + 0.06 : h.x1 - 0.06, upY + 0.225, zc)
+    : box(STAIR_WIDTH + 2 * WALL_T, 0.45, 0.12, xc, upY + 0.225, up ? h.z0 + 0.06 : h.z1 - 0.06);
+  setGeoColor(curbG, 0.8, 0.78, 0.74);
+  curbs.push(curbG);
+  const rimLong = s.axis === 0
+    ? [
+      box(h.x1 - h.x0 + 0.24, 0.05, 0.12, (h.x0 + h.x1) / 2, upY + 0.025, h.z0 - 0.06),
+      box(h.x1 - h.x0 + 0.24, 0.05, 0.12, (h.x0 + h.x1) / 2, upY + 0.025, h.z1 + 0.06),
+      box(0.12, 0.05, h.z1 - h.z0 + 0.24, up ? h.x1 + 0.06 : h.x0 - 0.06, upY + 0.025, (h.z0 + h.z1) / 2),
+    ]
+    : [
+      box(0.12, 0.05, h.z1 - h.z0 + 0.24, h.x0 - 0.06, upY + 0.025, (h.z0 + h.z1) / 2),
+      box(0.12, 0.05, h.z1 - h.z0 + 0.24, h.x1 + 0.06, upY + 0.025, (h.z0 + h.z1) / 2),
+      box(h.x1 - h.x0 + 0.24, 0.05, 0.12, (h.x0 + h.x1) / 2, upY + 0.025, up ? h.z1 + 0.06 : h.z0 - 0.06),
+    ];
+  for (const g of rimLong) {
     setGeoColor(g, 0.8, 0.78, 0.74);
-    g.translate(cx, cy, zc);
-    curbs.push(g);
-  } else {
-    const cz = s.dir === 1 ? f.z0 + STAIR_LANDING : f.z1 - STAIR_LANDING;
-    const g = new THREE.BoxGeometry(STAIR_WIDTH + 2 * WALL_T, 0.45, 0.12);
-    setGeoColor(g, 0.8, 0.78, 0.74);
-    g.translate(xc, cy, cz);
-    curbs.push(g);
+    trim.push(g);
   }
 }
 
@@ -266,6 +335,7 @@ export function buildActiveWorld(
     needleCore: THREE.Material; sprig: THREE.Material; paper: THREE.Material; ribbon: THREE.Material;
     cord: THREE.Material; socket: THREE.Material; plastic: THREE.Material; glass: THREE.Material;
     bark: THREE.Material; star: THREE.Material; hook: THREE.Material; stair: THREE.Material;
+    oak: THREE.Material;
   },
 ): BuiltWorld {
   const chunks = cols.map((c) => c.cur);
@@ -354,24 +424,31 @@ export function buildActiveWorld(
   // per epoch; the damp patches are part of the building itself).
   const SALT_FLOOR = 0x1234ab;
   const SALT_CEIL = 0x6789cd;
-  for (const c of chunks) {
+  for (const col of cols) {
+    const c = col.cur;
     const size = CHUNK * CELL;
     const x0 = c.cx * CHUNK * CELL;
     const z0 = c.cy * CHUNK * CELL;
 
-    // The floor carries the hole where the shaft below arrives; the ceiling
-    // carries the hole where this level's shaft departs.
-    const col = cols.find((cc) => cc.cur === c);
-    const below = col === undefined ? null : col.below;
-    const floorHole = below !== null && below.stair !== null ? stairHole(below.stair) : null;
-    for (const g of slabRects(x0, z0, size, 0, false, floorHole)) {
-      stainColors(g, SALT_FLOOR, 2.0, 0.35, 3.5);
-      floorParts.push(g);
-    }
-    const ceilHole = c.stair !== null ? stairHole(c.stair) : null;
-    for (const g of slabRects(x0, z0, size, WALL_H, true, ceilHole)) {
-      stainColors(g, SALT_CEIL, 1.2, 0.28, 2.6);
-      ceilParts.push(g);
+    // Four slab planes per column so looking through any hole never shows
+    // void: this floor (hole where the shaft below arrives), the floor of the
+    // level below, this ceiling (hole where this level's shaft departs) and
+    // the ceiling of the level above (hole where its shaft departs).
+    const layers: Array<[number, { x0: number; z0: number; x1: number; z1: number } | null, boolean]> = [
+      [0, col.below !== null && col.below.stair !== null ? stairHole(col.below.stair) : null, false],
+      [-LEVEL_H, col.below2 !== null && col.below2.stair !== null ? stairHole(col.below2.stair) : null, false],
+      [WALL_H, c.stair !== null ? stairHole(c.stair) : null, true],
+      [WALL_H + LEVEL_H, col.above !== null && col.above.stair !== null ? stairHole(col.above.stair) : null, true],
+    ];
+    for (const [dy, hole, flip] of layers) {
+      const salt = flip ? SALT_CEIL : SALT_FLOOR;
+      const period = flip ? 1.2 : 2.0;
+      const depth = flip ? 0.28 : 0.35;
+      const scale = flip ? 2.6 : 3.5;
+      for (const g of slabRects(x0, z0, size, dy, flip, hole)) {
+        stainColors(g, salt, period, depth, scale);
+        (flip ? ceilParts : floorParts).push(g);
+      }
     }
   }
   const floorGeo = mergeGeometries(floorParts);
@@ -879,14 +956,15 @@ export function buildActiveWorld(
     }
   }
 
-  // --- Stair shafts (absolute coords): steps, perimeter walls, curbs.
+  // --- Stair shafts (absolute coords): oak flight, walls, trim, curbs.
   const stepParts: THREE.BufferGeometry[] = [];
   const shaftWallParts: THREE.BufferGeometry[] = [];
   const curbParts: THREE.BufferGeometry[] = [];
+  const trimParts: THREE.BufferGeometry[] = [];
   for (const col of cols) {
-    if (col.cur.stair !== null) shaftGeos(col.cur.stair, P, stepParts, shaftWallParts, curbParts);
+    if (col.cur.stair !== null) shaftGeos(col.cur.stair, P, stepParts, shaftWallParts, curbParts, trimParts);
     if (col.below !== null && col.below.stair !== null) {
-      shaftGeos(col.below.stair, P - 1, stepParts, shaftWallParts, curbParts);
+      shaftGeos(col.below.stair, P - 1, stepParts, shaftWallParts, curbParts, trimParts);
     }
   }
   if (stepParts.length > 0) {
@@ -894,7 +972,7 @@ export function buildActiveWorld(
     for (const g of stepParts) g.dispose();
     if (merged !== null) {
       track(merged);
-      group.add(new THREE.Mesh(merged, mats.stair));
+      group.add(new THREE.Mesh(merged, mats.oak));
     }
   }
   if (shaftWallParts.length > 0) {
@@ -908,6 +986,14 @@ export function buildActiveWorld(
   if (curbParts.length > 0) {
     const merged = mergeGeometries(curbParts);
     for (const g of curbParts) g.dispose();
+    if (merged !== null) {
+      track(merged);
+      group.add(new THREE.Mesh(merged, mats.plastic));
+    }
+  }
+  if (trimParts.length > 0) {
+    const merged = mergeGeometries(trimParts);
+    for (const g of trimParts) g.dispose();
     if (merged !== null) {
       track(merged);
       group.add(new THREE.Mesh(merged, mats.plastic));
